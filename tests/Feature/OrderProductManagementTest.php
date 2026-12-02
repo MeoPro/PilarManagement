@@ -238,6 +238,8 @@ test('new products added to an order must be saved as New before mockup upload',
 
     $this->actingAs($admin)
         ->get(route('orders.edit', $order))
+        ->assertSee('name="items[${productIndex}][source]"', false)
+        ->assertSee('<option value="Stock">Stock</option>', false)
         ->assertSee('name="items[${productIndex}][status]" value="None"', false)
         ->assertDontSee('name="items[${productIndex}][status_images][]"', false);
 

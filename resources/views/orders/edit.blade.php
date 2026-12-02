@@ -1136,12 +1136,15 @@
 
             <td>
 
-                <input
-                    type="hidden"
+                <select
                     name="items[${productIndex}][source]"
-                    value="Order"
+                    aria-label="Sumber produk"
+                    onchange="this.dataset.userSelected = 'true'; updateStockSource(this.closest('tr'))"
                 >
-                <span data-stock-source-label>Order · Produksi PF</span>
+                    <option value="Stock">Stock</option>
+                    <option value="Order" selected>Order</option>
+                </select>
+                <small data-stock-source-label>Order · Produksi PF</small>
 
             </td>
 
@@ -1420,7 +1423,7 @@
         preview.hidden = (product?.mockup_urls ?? []).length === 0;
     }
 
-    function updateStockSource(row)
+    function updateStockSource(row, applyDefault = false)
     {
         if (!row) {
             return;
@@ -1435,17 +1438,19 @@
         const canUseStock = product && product.has_factory_sale_price && stockQuantity > 0;
         const stockUsed = Math.min(stockQuantity, quantity);
 
-        if (sourceInput) {
+        if (sourceInput && applyDefault && !sourceInput.dataset.userSelected) {
             sourceInput.value = canUseStock ? 'Stock' : 'Order';
         }
 
         const sourceLabel = row.querySelector('[data-stock-source-label]');
         if (sourceLabel) {
-            sourceLabel.textContent = canUseStock && stockUsed < quantity
-                ? `Stock ${stockUsed} · Produksi ${quantity - stockUsed}`
-                : canUseStock
-                    ? `Stock · ${stockUsed} unit`
-                    : 'Order · Produksi PF';
+            sourceLabel.textContent = sourceInput?.value === 'Stock'
+                ? stockQuantity === 0
+                    ? `Stock · ${quantity} unit (stok belum tercatat)`
+                    : stockUsed < quantity
+                        ? `Stock ${stockUsed} · Produksi ${quantity - stockUsed}`
+                        : `Stock · ${stockUsed} unit`
+                : 'Order · Produksi PF';
         }
     }
 
@@ -1516,7 +1521,7 @@
             }
         }
 
-        updateStockSource(row);
+        updateStockSource(row, true);
         calculateTotal();
     }
 

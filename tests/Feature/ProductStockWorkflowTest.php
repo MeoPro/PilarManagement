@@ -42,7 +42,7 @@ test('new orders use available Bali and PF stock before creating a production re
                 'dimensions' => '10x20x30',
                 'qty' => 5,
                 'price' => 100000,
-                'source' => 'Order',
+                'source' => 'Stock',
                 'status' => 'None',
             ]],
         ])
@@ -79,6 +79,89 @@ test('new orders use available Bali and PF stock before creating a production re
         'quantity' => 0,
     ]);
     expect((float) $order->fresh()->total_order)->toBe(500000.0);
+});
+
+test('orders can select stock that has not been recorded in product balances', function () {
+    $admin = User::factory()->admin()->create();
+
+    $this->actingAs($admin)
+        ->get(route('orders.create'))
+        ->assertSee('name="items[${productIndex}][source]"', false)
+        ->assertSee('<option value="Stock">Stock</option>', false);
+
+    $this->actingAs($admin)
+        ->post(route('orders.store'), [
+            'order_id' => 'UNRECORDED-STOCK-ORDER',
+            'guest_name' => 'Unrecorded Stock Guest',
+            'guest_source' => 'Lokal',
+            'order_type' => 'Bali',
+            'paid_amount' => 0,
+            'items' => [[
+                'product' => 'Unrecorded Stock Chair',
+                'dimensions' => '10x20x30',
+                'qty' => 2,
+                'price' => 100000,
+                'source' => 'Stock',
+                'status' => 'None',
+            ]],
+        ])
+        ->assertRedirect(route('orders.index'));
+
+    $order = Order::query()->where('order_id', 'UNRECORDED-STOCK-ORDER')->firstOrFail();
+    $item = $order->items()->firstOrFail();
+
+    expect($item->source)->toBe('Stock')
+        ->and($item->qty)->toBe(2)
+        ->and($item->stock_business_unit)->toBeNull();
+    $this->assertDatabaseHas('products', ['name' => 'Unrecorded Stock Chair']);
+    $this->assertDatabaseCount('product_stocks', 0);
+});
+
+test('selecting order keeps available product stock untouched', function () {
+    $admin = User::factory()->admin()->create();
+    $product = Product::factory()->create([
+        'name' => 'Production Only Chair',
+        'factory_sale_price' => 40000,
+        'dimensions' => '10x20x30',
+    ]);
+    ProductStock::create([
+        'product_id' => $product->id,
+        'business_unit' => User::UNIT_BALI,
+        'quantity' => 2,
+    ]);
+
+    $this->actingAs($admin)
+        ->post(route('orders.store'), [
+            'order_id' => 'PRODUCTION-ONLY-ORDER',
+            'guest_name' => 'Production Only Guest',
+            'guest_source' => 'Lokal',
+            'order_type' => 'Bali',
+            'paid_amount' => 0,
+            'items' => [[
+                'product' => $product->name,
+                'product_id' => $product->id,
+                'dimensions' => '10x20x30',
+                'qty' => 2,
+                'price' => 100000,
+                'source' => 'Order',
+                'status' => 'None',
+            ]],
+        ])
+        ->assertRedirect(route('orders.index'));
+
+    $order = Order::query()->where('order_id', 'PRODUCTION-ONLY-ORDER')->firstOrFail();
+
+    $this->assertDatabaseHas('order_items', [
+        'order_id' => $order->id,
+        'source' => 'Order',
+        'qty' => 2,
+        'status' => 'None',
+    ]);
+    $this->assertDatabaseHas('product_stocks', [
+        'product_id' => $product->id,
+        'business_unit' => User::UNIT_BALI,
+        'quantity' => 2,
+    ]);
 });
 
 test('ready products can be cancelled into the selected stock location', function () {

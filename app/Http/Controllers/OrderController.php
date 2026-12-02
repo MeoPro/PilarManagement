@@ -1601,7 +1601,7 @@ class OrderController extends Controller
             if (in_array($source, ['Stock', 'Order'], true)) {
                 if ($existingItem instanceof OrderItem && $source !== $existingItem->source) {
                     throw ValidationException::withMessages([
-                        "items.{$index}.source" => 'Sumber produk ditentukan otomatis saat produk ditambahkan ke order.',
+                        "items.{$index}.source" => 'Sumber produk yang sudah ada tidak dapat diubah.',
                     ]);
                 }
 
@@ -2144,8 +2144,13 @@ class OrderController extends Controller
         ?string $imagePath,
         int|string $index,
     ): array {
-        $stockAllocation = $this->reserveProductStock($catalogProduct, (int) $item['qty'], $index);
+        $stockAllocation = $item['source'] === 'Stock'
+            ? $this->reserveProductStock($catalogProduct, (int) $item['qty'], $index)
+            : null;
         $stockQuantity = (int) ($stockAllocation['quantity'] ?? 0);
+        if ($item['source'] === 'Stock' && $stockAllocation === null) {
+            $stockQuantity = (int) $item['qty'];
+        }
         $productionQuantity = (int) $item['qty'] - $stockQuantity;
         $statusImagePaths = $catalogProduct->mockupPaths() !== []
             ? $this->copyCatalogMockups($catalogProduct)
@@ -2175,8 +2180,8 @@ class OrderController extends Controller
                 'factory_sale_price' => $factoryData['factory_sale_price'],
                 'factory_handover_at' => now(),
                 'stock_business_unit' => $this->stockLocation($stockAllocation),
-                'stock_bali_quantity' => $stockAllocation['bali'],
-                'stock_factory_quantity' => $stockAllocation['factory'],
+                'stock_bali_quantity' => $stockAllocation['bali'] ?? 0,
+                'stock_factory_quantity' => $stockAllocation['factory'] ?? 0,
             ]));
         }
 
