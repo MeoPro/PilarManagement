@@ -108,15 +108,7 @@
                                         <form action="{{ route('piecework-assignments.update', $assignment) }}" method="POST" class="compact-form">
                                             @csrf
                                             @method('PATCH')
-                                            <label class="sr-only" for="piecework-employee-{{ $assignment->id }}">Pekerja borongan</label>
-                                            <select id="piecework-employee-{{ $assignment->id }}" name="employee_id" required>
-                                                <option value="">Pilih karyawan</option>
-                                                @foreach($factoryEmployees as $factoryEmployee)
-                                                    <option value="{{ $factoryEmployee->id }}" @selected((string) old('employee_id', $assignment->employee_id) === (string) $factoryEmployee->id)>
-                                                        {{ $factoryEmployee->full_name }}
-                                                    </option>
-                                                @endforeach
-                                            </select>
+                                            <p class="muted">Pekerja tidak dapat dipindahkan. Batalkan sisa tugas, lalu buat tugas baru melalui absensi.</p>
                                             <label class="sr-only" for="piecework-quantity-{{ $assignment->id }}">Jumlah target</label>
                                             <input
                                                 id="piecework-quantity-{{ $assignment->id }}"
@@ -145,56 +137,9 @@
                                                 name="target_deadline"
                                                 value="{{ old('target_deadline', $assignment->target_deadline?->format('Y-m-d')) }}"
                                             >
-                                            <button type="submit" class="btn">Alihkan</button>
+                                            <button type="submit" class="btn">Simpan perubahan</button>
                                         </form>
                                     @empty
-                                        @if($item->activeSubcontractorAssignments->isEmpty()
-                                            && in_array($item->factory_status, ['Siap Produksi', 'Produksi'], true)
-                                            && filled($item->factory_drawing_image)
-                                            && $stockFactoryReady
-                                            && $item->factory_qty_remaining > 0)
-                                            <form action="{{ route('order-items.piecework-assignments.store', $item) }}" method="POST" class="compact-form">
-                                                @csrf
-                                                <label class="sr-only" for="piecework-employee-{{ $item->id }}">Karyawan borongan untuk {{ $item->product }}</label>
-                                                <select id="piecework-employee-{{ $item->id }}" name="employee_id" required>
-                                                    <option value="">Pilih karyawan</option>
-                                                    @foreach($factoryEmployees as $factoryEmployee)
-                                                        <option value="{{ $factoryEmployee->id }}">{{ $factoryEmployee->full_name }}</option>
-                                                    @endforeach
-                                                </select>
-                                                <label class="sr-only" for="piecework-quantity-{{ $item->id }}">Jumlah target</label>
-                                                <input
-                                                    id="piecework-quantity-{{ $item->id }}"
-                                                    type="number"
-                                                    name="target_quantity"
-                                                    min="1"
-                                                    max="{{ $item->factory_qty_remaining }}"
-                                                    value="{{ old('target_quantity', $item->factory_qty_remaining) }}"
-                                                    required
-                                                >
-                                                <label class="sr-only" for="piecework-new-price-{{ $item->id }}">Harga borongan per unit untuk {{ $item->product }}</label>
-                                                <input
-                                                    id="piecework-new-price-{{ $item->id }}"
-                                                    type="text"
-                                                    name="unit_price"
-                                                    value="{{ old('unit_price') }}"
-                                                    inputmode="decimal"
-                                                    autocomplete="off"
-                                                    data-money-input
-                                                    required
-                                                >
-                                                <label class="sr-only" for="piecework-deadline-{{ $item->id }}">Deadline borongan</label>
-                                                <input
-                                                    id="piecework-deadline-{{ $item->id }}"
-                                                    type="date"
-                                                    name="target_deadline"
-                                                    min="{{ now(auth()->user()->timezone())->toDateString() }}"
-                                                    value="{{ old('target_deadline', $item->order->deadline?->format('Y-m-d') ?: now(auth()->user()->timezone())->toDateString()) }}"
-                                                    required
-                                                >
-                                                <button type="submit" class="btn">Tugaskan</button>
-                                            </form>
-                                        @endif
                                     @endforelse
 
                                     @if(in_array($item->factory_status, ['Siap Produksi', 'Produksi'], true)

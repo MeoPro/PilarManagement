@@ -7,9 +7,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ProductStock extends Model
 {
+    public const STAGE_RAW = 'raw';
+
+    public const STAGE_FINISHED = 'finished';
+
     protected $fillable = [
         'product_id',
         'business_unit',
+        'stock_stage',
         'quantity',
         'updated_by_id',
     ];

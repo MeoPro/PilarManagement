@@ -12,6 +12,16 @@
         <a href="{{ route('products.create') }}" class="btn btn-primary">+ Tambah Produk</a>
     </div>
 
+    <form method="GET" action="{{ route('products.index') }}" class="order-list-filters">
+        <label for="catalog-stock-filter">Stok</label>
+        <select id="catalog-stock-filter" name="stock">
+            <option value="all" @selected($stockFilter === 'all')>Semua produk</option>
+            <option value="available" @selected($stockFilter === 'available')>Ada stok</option>
+            <option value="empty" @selected($stockFilter === 'empty')>Belum ada stok</option>
+        </select>
+        <button type="submit" class="btn">Terapkan</button>
+    </form>
+
     @if(session('success'))
         <p class="message" role="status">{{ session('success') }}</p>
     @endif
@@ -27,6 +37,7 @@
                     <th>Ukuran</th>
                     <th>Warna</th>
                     <th>Harga PB</th>
+                    <th>Stok</th>
                     @if($showFactorySalePrice)
                         <th>Harga PF</th>
                     @endif
@@ -56,6 +67,12 @@
                         <td>{{ $product->dimensions ?? '—' }}</td>
                         <td>{{ implode(', ', $product->colors ?? []) ?: '—' }}</td>
                         <td>Rp {{ number_format((float) $product->price, 0, '.', ',') }}</td>
+                        <td>
+                            <span>PB · Mentah {{ (int) ($product->stockBalances->firstWhere(fn ($stock) => $stock->business_unit === \App\Models\User::UNIT_BALI && $stock->stock_stage === \App\Models\ProductStock::STAGE_RAW)?->quantity ?? 0 }}</span>
+                            <small>PB · Finishing {{ (int) ($product->stockBalances->firstWhere(fn ($stock) => $stock->business_unit === \App\Models\User::UNIT_BALI && $stock->stock_stage === \App\Models\ProductStock::STAGE_FINISHED)?->quantity ?? 0 }}</small>
+                            <small>PF · Mentah {{ (int) ($product->stockBalances->firstWhere(fn ($stock) => $stock->business_unit === \App\Models\User::UNIT_FACTORY && $stock->stock_stage === \App\Models\ProductStock::STAGE_RAW)?->quantity ?? 0 }}</small>
+                            <small>PF · Finishing {{ (int) ($product->stockBalances->firstWhere(fn ($stock) => $stock->business_unit === \App\Models\User::UNIT_FACTORY && $stock->stock_stage === \App\Models\ProductStock::STAGE_FINISHED)?->quantity ?? 0 }}</small>
+                        </td>
                         @if($showFactorySalePrice)
                             <td>{{ $product->factory_sale_price !== null ? 'Rp '.number_format((float) $product->factory_sale_price, 0, ',', '.') : '—' }}</td>
                         @endif
@@ -88,7 +105,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="{{ $showFactorySalePrice ? 9 : 8 }}">Belum ada produk katalog.</td>
+                        <td colspan="{{ $showFactorySalePrice ? 10 : 9 }}">Belum ada produk katalog.</td>
                     </tr>
                 @endforelse
             </tbody>

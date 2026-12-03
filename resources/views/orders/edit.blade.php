@@ -299,7 +299,7 @@
 
                 <thead>
 
-                    <tr>
+                    <tr data-existing-order-row>
 
                         <th>Produk</th>
                         <th>Kategori</th>
@@ -334,16 +334,36 @@
 
                         <td>
 
+                            <div class="order-product-identity">
                             @if($itemIsLocked)
-                                {{ $item->product }}
+                                <span class="order-product-sku">{{ $item->sku ?: 'SKU —' }}</span>
+                                <span class="order-product-locked-name">
+                                    <span class="order-product-inline-images" aria-label="Foto produk dan gambar kerja">
+                                        @foreach(array_filter([$item->image ?? $item->catalogProduct?->image, $item->factory_drawing_image ?? $item->catalogProduct?->factory_mockup]) as $imageIndex => $imagePath)
+                                            <img src="{{ asset('storage/'.$imagePath) }}" alt="{{ $imageIndex === 0 ? 'Foto produk' : 'Gambar kerja' }} {{ $item->product }}" loading="lazy">
+                                        @endforeach
+                                    </span>
+                                    {{ $item->product }}
+                                </span>
                                 <input type="hidden" name="items[{{ $index }}][product]" value="{{ $item->product }}">
                                 <input type="hidden" name="items[{{ $index }}][product_id]" value="{{ $item->product_id }}">
-                                @if($item->sku)
-                                    <small>SKU: {{ $item->sku }}</small>
-                                @endif
                                 <input type="hidden" name="items[{{ $index }}][sku]" value="{{ $item->sku }}">
                             @else
+                            <input
+                                type="text"
+                                class="order-product-sku-input"
+                                name="items[{{ $index }}][sku]"
+                                value="{{ old("items.$index.sku", $item->sku) }}"
+                                maxlength="100"
+                                aria-label="SKU produk (opsional)"
+                                placeholder="SKU"
+                            >
                             <div class="product-selector">
+                                <span class="order-product-inline-images" data-order-product-images @if(blank($item->image ?? $item->catalogProduct?->image) && blank($item->factory_drawing_image ?? $item->catalogProduct?->factory_mockup)) hidden @endif aria-label="Foto produk dan gambar kerja">
+                                    @foreach(array_filter([$item->image ?? $item->catalogProduct?->image, $item->factory_drawing_image ?? $item->catalogProduct?->factory_mockup]) as $imageIndex => $imagePath)
+                                        <img src="{{ asset('storage/'.$imagePath) }}" alt="{{ $imageIndex === 0 ? 'Foto produk' : 'Gambar kerja' }} {{ $item->product }}" loading="lazy">
+                                    @endforeach
+                                </span>
                                 <input
                                     id="product-input-{{ $index }}"
                                     type="text"
@@ -374,15 +394,8 @@
                                     hidden
                                 ></div>
                             </div>
-                            <input
-                                type="text"
-                                name="items[{{ $index }}][sku]"
-                                value="{{ old("items.$index.sku", $item->sku) }}"
-                                maxlength="100"
-                                aria-label="SKU produk (opsional)"
-                                placeholder="SKU (opsional)"
-                            >
                             @endif
+                            </div>
                             <div
                                 class="order-mockup-gallery"
                                 data-catalog-mockup-preview
@@ -545,14 +558,15 @@
 
                             @if($itemIsLocked)
                                 {{ $item->source }}
-                                <input type="hidden" name="items[{{ $index }}][source]" value="{{ $item->source }}">
+                                <input type="hidden" name="items[{{ $index }}][source]" value="{{ $item->source }}" data-user-selected="true">
                             @elseif(in_array($item->source, ['Mix', 'Service'], true))
                                 {{ $item->source }}
-                                <input type="hidden" name="items[{{ $index }}][source]" value="{{ $item->source }}">
+                                <input type="hidden" name="items[{{ $index }}][source]" value="{{ $item->source }}" data-user-selected="true">
                             @else
                                 {{ $item->source }}
-                                <input type="hidden" name="items[{{ $index }}][source]" value="{{ $item->source }}">
+                                <input type="hidden" name="items[{{ $index }}][source]" value="{{ $item->source }}" data-user-selected="true">
                             @endif
+                            <input type="hidden" name="items[{{ $index }}][stock_stage]" value="{{ $item->stock_stage ?? 'finished' }}" data-user-selected="true">
 
                         </td>
 
@@ -684,6 +698,9 @@
                     ])
                     <small>
                         Pembatalan {{ $cancellation->quantity }} unit · {{ $cancellationLabels[$cancellation->decision] ?? $cancellation->decision }}
+                        @if($cancellation->stock_stage)
+                            · {{ $cancellation->stock_stage === 'raw' ? 'Stok mentah' : 'Stok finishing' }}
+                        @endif
                         @if($cancellation->decision_note)
                             · {{ $cancellation->decision_note }}
                         @endif
@@ -731,7 +748,7 @@
                 <span class="order-edit-secondary-meta">{{ $productPhotoCount }} foto</span>
             </summary>
             <div class="order-edit-secondary-content">
-                <p class="muted">Foto hanya ditampilkan pada view order. Di halaman edit, foto dapat dihapus tanpa menampilkan pratinjau.</p>
+                <p class="muted">Pratinjau foto produk dan gambar kerja tampil saat kelola order. Foto bukti PB dapat dihapus di bagian ini.</p>
                 @foreach($order->items as $item)
                     @if($item->status_evidence_images !== [])
                         <div class="order-item-cancellation-management-row">
@@ -1005,6 +1022,7 @@
 
             <td>
                 <div class="product-selector">
+                    <span class="order-product-inline-images" data-order-product-images hidden aria-label="Foto produk dan gambar kerja"></span>
                     <input
                         type="text"
                         name="items[${productIndex}][product]"
@@ -1096,7 +1114,7 @@
                     value="1"
                     min="1"
                     required
-                    oninput="updateStockSource(this.closest('tr')); calculateTotal()"
+                    oninput="refreshStockSources(); calculateTotal()"
                 >
             </td>
 
@@ -1139,11 +1157,21 @@
                 <select
                     name="items[${productIndex}][source]"
                     aria-label="Sumber produk"
-                    onchange="this.dataset.userSelected = 'true'; updateStockSource(this.closest('tr'))"
+                    onchange="this.dataset.userSelected = 'true'; refreshStockSources()"
                 >
                     <option value="Stock">Stock</option>
                     <option value="Order" selected>Order</option>
                 </select>
+                <div data-stock-stage-controls hidden>
+                    <select
+                        name="items[${productIndex}][stock_stage]"
+                        aria-label="Kondisi stok"
+                        onchange="this.dataset.userSelected = 'true'; refreshStockSources()"
+                    >
+                        <option value="finished">Finishing</option>
+                        <option value="raw">Mentah</option>
+                    </select>
+                </div>
                 <small data-stock-source-label>Order · Produksi PF</small>
 
             </td>
@@ -1185,6 +1213,7 @@
     {
         button.closest('tr').remove();
 
+        refreshStockSources();
         calculateTotal();
     }
 
@@ -1405,6 +1434,23 @@
 
     function setCatalogMockupPreview(row, product)
     {
+        const productImages = row.querySelector('[data-order-product-images]');
+        if (productImages) {
+            productImages.replaceChildren();
+            (product?.image_urls ?? []).forEach((imageUrl, imageIndex) => {
+                if (!imageUrl) {
+                    return;
+                }
+
+                const image = document.createElement('img');
+                image.src = imageUrl;
+                image.alt = `${imageIndex === 0 ? 'Foto produk' : 'Gambar kerja'} ${product.name}`;
+                image.loading = 'lazy';
+                productImages.appendChild(image);
+            });
+            productImages.hidden = !(product?.image_urls ?? []).some(Boolean);
+        }
+
         const preview = row.querySelector('[data-catalog-mockup-preview]');
         if (!preview) {
             return;
@@ -1433,25 +1479,66 @@
         const productId = row.querySelector('[name$="[product_id]"]')?.value;
         const quantity = Number(row.querySelector('[name$="[qty]"]')?.value ?? 1);
         const product = catalogProducts.find(candidate => String(candidate.id) === String(productId));
-        const stockQuantity = Number(product?.stock_bali_quantity ?? 0)
-            + Number(product?.stock_factory_quantity ?? 0);
+        const stockStageInput = row.querySelector('[name$="[stock_stage]"]');
+        const stockStageControls = row.querySelector('[data-stock-stage-controls]');
+        const stockByStage = {
+            raw: Number(product?.stock_bali_raw_quantity ?? 0) + Number(product?.stock_factory_raw_quantity ?? 0),
+            finished: Number(product?.stock_bali_finished_quantity ?? 0) + Number(product?.stock_factory_finished_quantity ?? 0),
+        };
+        const rows = [...document.querySelectorAll('#product-container tr')];
+        const rowIndex = rows.indexOf(row);
+        const earlierProductRows = rows.slice(0, rowIndex).filter(earlierRow =>
+            String(earlierRow.querySelector('[name$="[product_id]"]')?.value) === String(productId)
+        );
+        if (stockStageInput && !stockStageInput.dataset.userSelected) {
+            stockStageInput.value = stockByStage.finished > 0 ? 'finished' : 'raw';
+        }
+
+        const selectedStage = stockStageInput?.value ?? 'finished';
+        const stockQuantity = stockByStage[selectedStage] ?? 0;
         const canUseStock = product && product.has_factory_sale_price && stockQuantity > 0;
-        const stockUsed = Math.min(stockQuantity, quantity);
+        let remainingStock = stockQuantity;
+        for (const earlierRow of earlierProductRows) {
+            if (earlierRow.hasAttribute('data-existing-order-row')) {
+                continue;
+            }
+
+            const earlierSource = earlierRow.querySelector('[name$="[source]"]')?.value;
+            const earlierStage = earlierRow.querySelector('[name$="[stock_stage]"]')?.value;
+            if (earlierSource === 'Stock' && earlierStage === selectedStage) {
+                const earlierQuantity = Number(earlierRow.querySelector('[name$="[qty]"]')?.value ?? 0);
+                remainingStock = Math.max(0, remainingStock - Math.min(remainingStock, earlierQuantity));
+            }
+        }
+
+        const stockUsed = Math.min(remainingStock, quantity);
+        const canUseRemainingStock = canUseStock && remainingStock > 0;
 
         if (sourceInput && applyDefault && !sourceInput.dataset.userSelected) {
-            sourceInput.value = canUseStock ? 'Stock' : 'Order';
+            sourceInput.value = canUseRemainingStock && earlierProductRows.length === 0 ? 'Stock' : 'Order';
+        }
+
+        if (stockStageControls) {
+            stockStageControls.hidden = sourceInput?.value !== 'Stock';
         }
 
         const sourceLabel = row.querySelector('[data-stock-source-label]');
         if (sourceLabel) {
             sourceLabel.textContent = sourceInput?.value === 'Stock'
-                ? stockQuantity === 0
-                    ? `Stock · ${quantity} unit (stok belum tercatat)`
+                ? remainingStock === 0
+                    ? `Stok ${selectedStage === 'raw' ? 'mentah' : 'finishing'} habis`
                     : stockUsed < quantity
-                        ? `Stock ${stockUsed} · Produksi ${quantity - stockUsed}`
-                        : `Stock · ${stockUsed} unit`
+                        ? `Stok ${selectedStage === 'raw' ? 'mentah' : 'finishing'} ${stockUsed} · Produksi ${quantity - stockUsed}`
+                        : `Stok ${selectedStage === 'raw' ? 'mentah' : 'finishing'} · ${stockUsed} unit`
                 : 'Order · Produksi PF';
         }
+    }
+
+    function refreshStockSources()
+    {
+        document.querySelectorAll('#product-container tr').forEach(row => {
+            updateStockSource(row, true);
+        });
     }
 
     function updateProductDetails(input, selectedCatalogProductId = null, selectedColor = null)
@@ -1521,7 +1608,14 @@
             }
         }
 
-        updateStockSource(row, true);
+        if (previouslySelectedCatalogId !== (productIdInput.value ?? '')) {
+            const sourceInput = row.querySelector('[name$="[source]"]');
+            const stockStageInput = row.querySelector('[name$="[stock_stage]"]');
+            delete sourceInput.dataset.userSelected;
+            delete stockStageInput.dataset.userSelected;
+        }
+
+        refreshStockSources();
         calculateTotal();
     }
 

@@ -134,6 +134,9 @@ class OrderItemCancellationController extends Controller
                 'stock_business_unit' => $isReady && $stockBusinessUnit !== 'none'
                     ? $stockBusinessUnit
                     : null,
+                'stock_stage' => $isReady && $stockBusinessUnit !== 'none'
+                    ? ProductStock::STAGE_FINISHED
+                    : null,
                 'stock_factory_quantity' => $isReady && $stockBusinessUnit === User::UNIT_FACTORY
                     ? $quantity
                     : 0,
@@ -143,7 +146,7 @@ class OrderItemCancellationController extends Controller
             if ($isReady) {
                 if ($stockBusinessUnit !== 'none') {
                     $product = $this->lockCatalogProduct($item);
-                    $this->addProductStock($product, $stockBusinessUnit, $quantity, $user);
+                    $this->addProductStock($product, $stockBusinessUnit, $quantity, ProductStock::STAGE_FINISHED, $user);
                 }
 
                 $this->reduceOrderQuantity($order, $item, $quantity, $user);
@@ -179,6 +182,11 @@ class OrderItemCancellationController extends Controller
                 'nullable',
                 'integer',
                 'min:0',
+            ],
+            'stock_stage' => [
+                Rule::requiredIf($decision === 'stock' && (int) $request->input('stock_factory_quantity', 0) > 0),
+                'nullable',
+                Rule::in([ProductStock::STAGE_RAW, ProductStock::STAGE_FINISHED]),
             ],
             'decision_note' => ['nullable', 'string', 'max:1000'],
         ]);
@@ -219,7 +227,13 @@ class OrderItemCancellationController extends Controller
                 $internalQuantity = (int) $cancellation->quantity - $stockQuantity;
                 if ($stockQuantity > 0) {
                     $product = $this->lockCatalogProduct($item);
-                    $this->addProductStock($product, User::UNIT_FACTORY, $stockQuantity, $user);
+                    $this->addProductStock(
+                        $product,
+                        User::UNIT_FACTORY,
+                        $stockQuantity,
+                        $validated['stock_stage'],
+                        $user,
+                    );
                 }
             }
 
@@ -234,6 +248,7 @@ class OrderItemCancellationController extends Controller
                 'decision' => $decision,
                 'stock_factory_quantity' => $stockQuantity,
                 'stock_business_unit' => $stockQuantity > 0 ? User::UNIT_FACTORY : null,
+                'stock_stage' => $stockQuantity > 0 ? ($validated['stock_stage'] ?? null) : null,
                 'decision_note' => $validated['decision_note'] ?? null,
                 'decided_by_id' => $user->id,
                 'decided_at' => now(),
@@ -404,7 +419,7 @@ class OrderItemCancellationController extends Controller
         return Product::query()->lockForUpdate()->findOrFail($item->product_id);
     }
 
-    private function addProductStock(Product $product, string $unit, int $quantity, User $user): void
+    private function addProductStock(Product $product, string $unit, int $quantity, string $stage, User $user): void
     {
         if ($quantity <= 0) {
             return;
@@ -419,6 +434,7 @@ class OrderItemCancellationController extends Controller
         $stock = ProductStock::query()
             ->where('product_id', $product->id)
             ->where('business_unit', $unit)
+            ->where('stock_stage', $stage)
             ->lockForUpdate()
             ->first();
 
@@ -426,6 +442,7 @@ class OrderItemCancellationController extends Controller
             ProductStock::create([
                 'product_id' => $product->id,
                 'business_unit' => $unit,
+                'stock_stage' => $stage,
                 'quantity' => $quantity,
                 'updated_by_id' => $user->id,
             ]);

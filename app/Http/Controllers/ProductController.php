@@ -17,14 +17,29 @@ class ProductController extends Controller
 {
     public function index(Request $request): View
     {
+        $stockFilter = $request->query('stock', 'all');
+        if (! in_array($stockFilter, ['all', 'available', 'empty'], true)) {
+            $stockFilter = 'all';
+        }
+
         $products = Product::query()
-            ->with('category:id,name')
+            ->with(['category:id,name', 'stockBalances'])
+            ->when($stockFilter === 'available', fn ($query) => $query->whereHas(
+                'stockBalances',
+                fn ($stockQuery) => $stockQuery->where('quantity', '>', 0),
+            ))
+            ->when($stockFilter === 'empty', fn ($query) => $query->whereDoesntHave(
+                'stockBalances',
+                fn ($stockQuery) => $stockQuery->where('quantity', '>', 0),
+            ))
             ->orderBy('name')
-            ->paginate(20);
+            ->paginate(20)
+            ->withQueryString();
 
         return view('products.index', [
             'products' => $products,
             'showFactorySalePrice' => $request->user()->isOwner(),
+            'stockFilter' => $stockFilter,
         ]);
     }
 

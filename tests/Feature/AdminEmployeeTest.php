@@ -19,6 +19,7 @@ test('pengunjung harus login sebelum mengakses menu admin', function () {
     $loginPage->assertSee('Login Admin')
         ->assertSee('name="email"', false)
         ->assertSee('name="password"', false)
+        ->assertSee('data-theme-toggle', false)
         ->assertSee('<input id="remember" type="checkbox" name="remember" value="1" checked>', false);
 
     $employee = Employee::create([
@@ -51,7 +52,8 @@ test('admin dapat login dan logout', function () {
     $rememberToken = $admin->fresh()->remember_token;
     $this->assertAuthenticatedAs($admin);
     $this->get(route('admin.index'))
-        ->assertSee('Karyawan', false);
+        ->assertSee('Karyawan', false)
+        ->assertSee('data-theme-toggle', false);
 
     $logoutResponse = $this->post(route('logout'));
 

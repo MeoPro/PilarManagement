@@ -4,14 +4,28 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Login Admin | Pilar Management</title>
+    <x-layout.theme-init />
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 <body class="login-page">
     <main class="login-card">
-        <a class="brand" href="{{ route('login') }}">
-            <span class="brand-mark">P</span>
-            <span class="brand-name">Pilar<span>Management</span></span>
-        </a>
+        <div class="login-header">
+            <a class="brand" href="{{ route('login') }}">
+                <span class="brand-mark">P</span>
+                <span class="brand-name">Pilar<span>Management</span></span>
+            </a>
+            <button
+                type="button"
+                class="theme-toggle"
+                aria-label="Mode gelap"
+                aria-pressed="false"
+                title="Aktifkan mode gelap"
+                data-theme-toggle
+            >
+                <x-layout.icon name="moon" class="theme-toggle-moon" />
+                <x-layout.icon name="sun" class="theme-toggle-sun" />
+            </button>
+        </div>
 
         <p class="page-eyebrow">Panel administrasi</p>
         <h1>Selamat datang kembali</h1>

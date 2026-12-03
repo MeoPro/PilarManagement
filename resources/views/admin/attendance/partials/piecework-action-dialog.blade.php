@@ -10,7 +10,7 @@
         </label>
         <button type="button" class="btn" data-piecework-fill-all>Semua</button>
         <label>
-            <span data-piecework-note-label>Alasan / catatan (opsional saat penyelesaian)</span>
+            <span data-piecework-note-label>Catatan (opsional)</span>
             <textarea name="note" rows="3" maxlength="1000" data-piecework-action-note></textarea>
         </label>
         <div class="piecework-action-actions">

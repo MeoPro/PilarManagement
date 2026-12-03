@@ -54,116 +54,12 @@ class PieceworkAssignmentController extends Controller
 
     public function store(Request $request, OrderItem $orderItem): RedirectResponse
     {
-        $user = $request->user();
-        abort_unless($user->isFactoryWorkflow() && $user->canAccessMenu('order_products'), 403);
-        $localToday = now($user->timezone())->toDateString();
-        $this->normalizeUnitPrice($request);
-
-        $validated = $request->validate([
-            'employee_id' => ['required', 'integer', 'exists:employees,id'],
-            'target_quantity' => ['required', 'integer', 'min:1'],
-            'unit_price' => ['required', 'numeric', 'min:0', 'max:9999999999999.99'],
-            'target_deadline' => ['required', 'date_format:Y-m-d', 'after_or_equal:'.$localToday],
-        ]);
-        $employee = Employee::query()
-            ->whereKey($validated['employee_id'])
-            ->where('business_unit', User::UNIT_FACTORY)
-            ->where('status', 'Aktif')
-            ->firstOrFail();
-
-        if (! $employee->supportsWorkType('Borongan')) {
-            throw ValidationException::withMessages([
-                'employee_id' => 'Pilih karyawan Factory berjenis kerja Borongan.',
-            ]);
-        }
-
-        DB::transaction(function () use ($orderItem, $employee, $validated, $user): void {
-            $order = Order::query()->lockForUpdate()->findOrFail($orderItem->order_id);
-            $lockedItem = OrderItem::query()
-                ->whereKey($orderItem->id)
-                ->withSum(['services as pending_service_quantity' => fn ($query) => $query->where('status', 'Service')], 'quantity')
-                ->lockForUpdate()
-                ->firstOrFail();
-            $this->createFactoryPieceworkAssignment(
-                $order,
-                $lockedItem,
-                $employee,
-                $user,
-                (int) $validated['target_quantity'],
-                (float) $validated['unit_price'],
-                $validated['target_deadline'],
-                'target_quantity',
-                'target_deadline',
-            );
-        });
-
-        return redirect()
-            ->route('orders.show', $orderItem->order_id)
-            ->with('success', 'Penugasan borongan berhasil ditambahkan.');
+        abort(403, 'Penugasan borongan produk hanya dapat dibuat melalui absensi.');
     }
 
     public function storeForOrder(Request $request, Order $order): RedirectResponse
     {
-        $user = $request->user();
-        abort_unless($user->isFactoryWorkflow() && $user->canAccessMenu('order_products'), 403);
-        $localToday = now($user->timezone())->toDateString();
-        $this->normalizeAssignmentUnitPrices($request);
-
-        $validated = $request->validate([
-            'employee_id' => ['required', 'integer', 'exists:employees,id'],
-            'assignments' => ['required', 'array', 'min:1'],
-            'assignments.*' => ['required', 'array:order_item_id,target_quantity,unit_price,target_deadline'],
-            'assignments.*.order_item_id' => ['required', 'integer', 'distinct', 'exists:order_items,id'],
-            'assignments.*.target_quantity' => ['required', 'integer', 'min:1'],
-            'assignments.*.unit_price' => ['required', 'numeric', 'min:0', 'max:9999999999999.99'],
-            'assignments.*.target_deadline' => ['required', 'date_format:Y-m-d', 'after_or_equal:'.$localToday],
-        ]);
-        $employee = Employee::query()
-            ->whereKey($validated['employee_id'])
-            ->where('business_unit', User::UNIT_FACTORY)
-            ->where('status', 'Aktif')
-            ->firstOrFail();
-
-        if (! $employee->supportsWorkType('Borongan')) {
-            throw ValidationException::withMessages([
-                'employee_id' => 'Pilih karyawan Factory berjenis kerja Borongan.',
-            ]);
-        }
-
-        DB::transaction(function () use ($order, $employee, $validated, $user): void {
-            $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
-
-            foreach ($validated['assignments'] as $index => $assignment) {
-                $lockedItem = OrderItem::query()
-                    ->where('order_id', $lockedOrder->id)
-                    ->whereKey($assignment['order_item_id'])
-                    ->withSum(['services as pending_service_quantity' => fn ($query) => $query->where('status', 'Service')], 'quantity')
-                    ->lockForUpdate()
-                    ->first();
-
-                if (! $lockedItem instanceof OrderItem) {
-                    throw ValidationException::withMessages([
-                        "assignments.{$index}.order_item_id" => 'Pilih produk dari order ini.',
-                    ]);
-                }
-
-                $this->createFactoryPieceworkAssignment(
-                    $lockedOrder,
-                    $lockedItem,
-                    $employee,
-                    $user,
-                    (int) $assignment['target_quantity'],
-                    (float) $assignment['unit_price'],
-                    $assignment['target_deadline'],
-                    "assignments.{$index}.target_quantity",
-                    "assignments.{$index}.target_deadline",
-                );
-            }
-        });
-
-        return redirect()
-            ->route('orders.show', $order)
-            ->with('success', 'Penugasan borongan berhasil ditambahkan.');
+        abort(403, 'Penugasan borongan produk hanya dapat dibuat melalui absensi.');
     }
 
     private function createFactoryPieceworkAssignment(
@@ -263,25 +159,20 @@ class PieceworkAssignmentController extends Controller
         $this->normalizeUnitPrice($request);
 
         $validated = $request->validate([
-            'employee_id' => ['required', 'integer', 'exists:employees,id'],
+            'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
             'target_quantity' => ['required', 'integer', 'min:1'],
             'target_deadline' => ['nullable', 'date_format:Y-m-d'],
             'unit_price' => ['required', 'numeric', 'min:0', 'max:9999999999999.99'],
         ]);
 
-        $employee = Employee::query()
-            ->whereKey($validated['employee_id'])
-            ->where('business_unit', User::UNIT_FACTORY)
-            ->where('status', 'Aktif')
-            ->firstOrFail();
-
-        if (! $employee->supportsWorkType('Borongan')) {
+        if (filled($validated['employee_id'] ?? null)
+            && (int) $validated['employee_id'] !== (int) $pieceworkAssignment->employee_id) {
             throw ValidationException::withMessages([
-                'employee_id' => 'Pilih karyawan Factory berjenis kerja Borongan.',
+                'employee_id' => 'Karyawan tugas tidak dapat dipindahkan. Batalkan sisa tugas, lalu buat tugas baru untuk karyawan lain.',
             ]);
         }
 
-        DB::transaction(function () use ($pieceworkAssignment, $employee, $validated): void {
+        DB::transaction(function () use ($pieceworkAssignment, $validated): void {
             $orderItem = OrderItem::query()->lockForUpdate()->findOrFail($pieceworkAssignment->order_item_id);
             $lockedAssignment = PieceworkAssignment::query()->lockForUpdate()->findOrFail($pieceworkAssignment->id);
 
@@ -336,7 +227,6 @@ class PieceworkAssignmentController extends Controller
             }
 
             $updates = [
-                'employee_id' => $employee->id,
                 'target_quantity' => $targetQuantity,
                 'target_deadline' => $validated['target_deadline'] ?? $lockedAssignment->target_deadline,
             ];
@@ -495,7 +385,7 @@ class PieceworkAssignmentController extends Controller
         $this->ensureAttendanceAccess($user, $pieceworkAssignment);
         $validated = $request->validate([
             'quantity' => ['required', 'integer', 'min:1'],
-            'note' => ['required', 'string', 'max:1000'],
+            'note' => ['nullable', 'string', 'max:1000'],
         ]);
 
         DB::transaction(function () use ($pieceworkAssignment, $user, $validated): void {

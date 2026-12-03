@@ -25,6 +25,7 @@ class OrderItem extends Model
         'price',
         'color',
         'source',
+        'stock_stage',
         'status',
         'image',
         'status_image',
@@ -164,9 +165,13 @@ class OrderItem extends Model
             return 0;
         }
 
+        $stockStage = $this->factory_status === 'Produksi'
+            ? ProductStock::STAGE_RAW
+            : ProductStock::STAGE_FINISHED;
         $stock = ProductStock::query()
             ->where('product_id', $product->id)
             ->where('business_unit', User::UNIT_FACTORY)
+            ->where('stock_stage', $stockStage)
             ->lockForUpdate()
             ->first();
 
@@ -174,6 +179,7 @@ class OrderItem extends Model
             ProductStock::create([
                 'product_id' => $product->id,
                 'business_unit' => User::UNIT_FACTORY,
+                'stock_stage' => $stockStage,
                 'quantity' => $quantityToAdd,
                 'updated_by_id' => $user->id,
             ]);

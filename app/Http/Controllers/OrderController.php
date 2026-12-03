@@ -439,7 +439,7 @@ class OrderController extends Controller
         $factoryWorkflow = $user->isFactoryWorkflow();
         abort_if($order->is_stock_order && ! $factoryWorkflow, 404);
         $canAssignSubcontractors = $factoryWorkflow && $user->canAccessMenu('subcontractors');
-        $canAssignPiecework = $factoryWorkflow && $user->canAccessMenu('order_products');
+        $canAssignPiecework = false;
 
         if ($salesWorkflow) {
             $order->load([
@@ -1485,6 +1485,11 @@ class OrderController extends Controller
 
             'items.*.source' => 'required|string|max:255',
 
+            'items.*.stock_stage' => ['nullable', Rule::in([
+                ProductStock::STAGE_RAW,
+                ProductStock::STAGE_FINISHED,
+            ])],
+
             'items.*.status' => $order === null
                 ? ['sometimes', Rule::in(['None'])]
                 : ['required', Rule::in(['None', 'Produksi', 'Proses Kirim', 'Distribusi', 'Dalam Perjalanan', 'Finishing', 'Packing', 'Ready'])],
@@ -1606,6 +1611,21 @@ class OrderController extends Controller
                 }
 
                 $submittedStatus = $item['status'] ?? 'None';
+                if ($source === 'Stock'
+                    && blank($item['stock_stage'] ?? null)
+                    && ! ($existingItem instanceof OrderItem)) {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.stock_stage" => 'Pilih kondisi stok produk.',
+                    ]);
+                }
+
+                if ($source === 'Stock'
+                    && $existingItem instanceof OrderItem
+                    && ($item['stock_stage'] ?? ProductStock::STAGE_FINISHED) !== $existingItem->stock_stage) {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.stock_stage" => 'Kondisi stok produk yang sudah ada tidak dapat diubah.',
+                    ]);
+                }
                 $unchangedStockStatus = $existingItem?->source === 'Stock'
                     && $existingItem->status === $submittedStatus;
 
@@ -1834,7 +1854,7 @@ class OrderController extends Controller
     }
 
     /**
-     * @return list<array{id: int, name: string, sku: string|null, category_id: int|null, category_name: string|null, price: float, has_factory_sale_price: bool, stock_bali_quantity: int, stock_factory_quantity: int, dimensions: string|null, colors: list<string>, mockup_urls: list<string>}>
+     * @return list<array{id: int, name: string, sku: string|null, category_id: int|null, category_name: string|null, price: float, has_factory_sale_price: bool, stock_bali_quantity: int, stock_factory_quantity: int, stock_bali_raw_quantity: int, stock_bali_finished_quantity: int, stock_factory_raw_quantity: int, stock_factory_finished_quantity: int, dimensions: string|null, colors: list<string>, mockup_urls: list<string>, image_urls: list<?string>}>
      */
     private function catalogProductOptions(): array
     {
@@ -1851,14 +1871,22 @@ class OrderController extends Controller
                 'category_name' => $product->category?->name,
                 'price' => (float) $product->price,
                 'has_factory_sale_price' => $product->factory_sale_price !== null,
-                'stock_bali_quantity' => (int) ($product->stockBalances->firstWhere('business_unit', User::UNIT_BALI)?->quantity ?? 0),
-                'stock_factory_quantity' => (int) ($product->stockBalances->firstWhere('business_unit', User::UNIT_FACTORY)?->quantity ?? 0),
+                'stock_bali_quantity' => (int) $product->stockBalances->where('business_unit', User::UNIT_BALI)->sum('quantity'),
+                'stock_factory_quantity' => (int) $product->stockBalances->where('business_unit', User::UNIT_FACTORY)->sum('quantity'),
+                'stock_bali_raw_quantity' => (int) ($product->stockBalances->firstWhere(fn (ProductStock $stock): bool => $stock->business_unit === User::UNIT_BALI && $stock->stock_stage === ProductStock::STAGE_RAW)?->quantity ?? 0),
+                'stock_bali_finished_quantity' => (int) ($product->stockBalances->firstWhere(fn (ProductStock $stock): bool => $stock->business_unit === User::UNIT_BALI && $stock->stock_stage === ProductStock::STAGE_FINISHED)?->quantity ?? 0),
+                'stock_factory_raw_quantity' => (int) ($product->stockBalances->firstWhere(fn (ProductStock $stock): bool => $stock->business_unit === User::UNIT_FACTORY && $stock->stock_stage === ProductStock::STAGE_RAW)?->quantity ?? 0),
+                'stock_factory_finished_quantity' => (int) ($product->stockBalances->firstWhere(fn (ProductStock $stock): bool => $stock->business_unit === User::UNIT_FACTORY && $stock->stock_stage === ProductStock::STAGE_FINISHED)?->quantity ?? 0),
                 'dimensions' => $product->dimensions,
                 'colors' => array_values(array_filter($product->colors ?? [], 'is_string')),
                 'mockup_urls' => array_map(
                     fn (string $mockupPath): string => Storage::disk('public')->url($mockupPath),
                     $product->mockupPaths(),
                 ),
+                'image_urls' => [
+                    filled($product->image) ? Storage::disk('public')->url($product->image) : null,
+                    filled($product->factory_mockup) ? Storage::disk('public')->url($product->factory_mockup) : null,
+                ],
             ])
             ->all();
     }
@@ -1929,18 +1957,21 @@ class OrderController extends Controller
             ) ?? $matchingProducts->first();
         }
 
-        if (! $catalogProduct instanceof Product || $requestedColor === '') {
+        if (! $catalogProduct instanceof Product) {
             return $catalogProduct;
         }
 
-        $matchingVariant = $matchingProducts->first(
-            fn (Product $product): bool => $this->catalogProductHasColor($product, $requestedColor),
-        );
+        $requestedDimensions = filled($item['dimensions'] ?? null)
+            ? Product::normalizeDimensions((string) $item['dimensions'])
+            : $catalogProduct->dimensions;
+        $matchesRequestedVariant = fn (Product $product): bool => ($requestedColor === '' || $this->catalogProductHasColor($product, $requestedColor))
+            && ($requestedDimensions === null || $product->dimensions === $requestedDimensions);
+        $matchingVariant = $matchingProducts->first($matchesRequestedVariant);
         if ($matchingVariant instanceof Product) {
             return $matchingVariant;
         }
 
-        if ($this->catalogProductHasColor($catalogProduct, $requestedColor)) {
+        if ($matchesRequestedVariant($catalogProduct)) {
             return $catalogProduct;
         }
 
@@ -1972,19 +2003,48 @@ class OrderController extends Controller
      */
     private function createCatalogVariant(Product $catalogProduct, array $item, string $color): Product
     {
+        $variantMockups = array_map(
+            fn (string $path): string => $this->duplicateCatalogAsset($path),
+            $catalogProduct->mockupPaths(),
+        );
+
         return Product::create([
             'name' => $catalogProduct->name,
             'sku' => $this->normalizeSku($item),
             'category_id' => $item['category_id'] ?? $catalogProduct->category_id,
             'price' => $item['price'],
             'dimensions' => filled($item['dimensions'] ?? null)
-                ? $item['dimensions']
+                ? Product::normalizeDimensions((string) $item['dimensions'])
                 : $catalogProduct->dimensions,
-            'colors' => [$color],
-            'image' => null,
-            'mockup' => null,
-            'mockups' => null,
+            'colors' => $color === '' ? ($catalogProduct->colors ?? []) : [$color],
+            'image' => $this->duplicateCatalogAsset($catalogProduct->image),
+            'mockup' => $variantMockups[0] ?? null,
+            'mockups' => $variantMockups,
+            'factory_mockup' => $this->duplicateCatalogAsset($catalogProduct->factory_mockup),
+            'factory_sale_price' => $catalogProduct->factory_sale_price,
         ]);
+    }
+
+    private function duplicateCatalogAsset(?string $path): ?string
+    {
+        if (blank($path)) {
+            return null;
+        }
+
+        $disk = Storage::disk('public');
+        if (! $disk->exists($path)) {
+            throw ValidationException::withMessages([
+                'items' => 'Gambar katalog yang dipakai varian tidak ditemukan di penyimpanan.',
+            ]);
+        }
+
+        $extension = pathinfo($path, PATHINFO_EXTENSION);
+        $copyPath = 'products/variants/'.Str::uuid().($extension !== '' ? '.'.$extension : '');
+        if (! $disk->copy($path, $copyPath)) {
+            throw new RuntimeException('Gambar katalog gagal disalin untuk varian baru.');
+        }
+
+        return $copyPath;
     }
 
     /**
@@ -2092,11 +2152,12 @@ class OrderController extends Controller
     /**
      * @return array{bali: int, factory: int, quantity: int}|null
      */
-    private function reserveProductStock(Product $product, int $quantity, int|string $index): ?array
+    private function reserveProductStock(Product $product, int $quantity, string $stage, int|string $index): ?array
     {
         $balances = ProductStock::query()
             ->where('product_id', $product->id)
             ->whereIn('business_unit', [User::UNIT_BALI, User::UNIT_FACTORY])
+            ->where('stock_stage', $stage)
             ->orderBy('business_unit')
             ->lockForUpdate()
             ->get()
@@ -2144,13 +2205,16 @@ class OrderController extends Controller
         ?string $imagePath,
         int|string $index,
     ): array {
+        $stockStage = $item['stock_stage'] ?? ProductStock::STAGE_FINISHED;
         $stockAllocation = $item['source'] === 'Stock'
-            ? $this->reserveProductStock($catalogProduct, (int) $item['qty'], $index)
+            ? $this->reserveProductStock($catalogProduct, (int) $item['qty'], $stockStage, $index)
             : null;
-        $stockQuantity = (int) ($stockAllocation['quantity'] ?? 0);
         if ($item['source'] === 'Stock' && $stockAllocation === null) {
-            $stockQuantity = (int) $item['qty'];
+            throw ValidationException::withMessages([
+                "items.{$index}.source" => 'Stok produk sudah habis. Pilih sumber Order untuk jumlah ini.',
+            ]);
         }
+        $stockQuantity = (int) ($stockAllocation['quantity'] ?? 0);
         $productionQuantity = (int) $item['qty'] - $stockQuantity;
         $statusImagePaths = $catalogProduct->mockupPaths() !== []
             ? $this->copyCatalogMockups($catalogProduct)
@@ -2174,6 +2238,7 @@ class OrderController extends Controller
             $createdItems[] = $order->items()->create(array_merge($baseAttributes, [
                 'qty' => $stockQuantity,
                 'source' => 'Stock',
+                'stock_stage' => $stockStage,
                 'status' => 'Distribusi',
                 'factory_status' => $factoryData['factory_status'],
                 'factory_drawing_image' => $factoryData['factory_drawing_image'],
@@ -2190,6 +2255,7 @@ class OrderController extends Controller
             $createdItems[] = $order->items()->create(array_merge($baseAttributes, [
                 'qty' => $productionQuantity,
                 'source' => 'Order',
+                'stock_stage' => ProductStock::STAGE_FINISHED,
                 'status' => $statusImagePaths !== [] ? 'Produksi' : 'None',
                 'factory_status' => $factoryData['factory_status'],
                 'factory_drawing_image' => $factoryData['factory_drawing_image'],

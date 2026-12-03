@@ -53,6 +53,24 @@
     @endif
 
     @if(auth()->user()->isOwner())
+        <section class="performance-summary-grid" aria-label="Ringkasan omset Pilar Bali dan Pilar Factory">
+            <article class="performance-summary-card">
+                <span>Omset pelanggan PB</span>
+                <strong>Rp {{ number_format($ownerRevenueSummary['bali_customer_revenue'], 0, ',', '.') }}</strong>
+                <small>{{ $monthStart->format('m/Y') }}</small>
+            </article>
+            <article class="performance-summary-card">
+                <span>Omset PF ke PB</span>
+                <strong>Rp {{ number_format($ownerRevenueSummary['factory_revenue_to_bali'], 0, ',', '.') }}</strong>
+                <small>Produk yang diterima PB</small>
+            </article>
+            <article class="performance-summary-card">
+                <span>Selisih omset PB − PF</span>
+                <strong>Rp {{ number_format($ownerRevenueSummary['difference'], 0, ',', '.') }}</strong>
+                <small>Belum dikurangi biaya operasional</small>
+            </article>
+        </section>
+
         <section class="performance-admin-section">
             <div class="section-heading">
                 <div>

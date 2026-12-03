@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', 'Pilar Management') | Pilar Management</title>
+    <x-layout.theme-init />
     @vite(['resources/css/app.css', 'resources/js/spa-navigation.js', 'resources/js/app.js'])
 </head>
 <body>
@@ -347,6 +348,17 @@
                 </div>
 
                 <div class="topbar-actions">
+                    <button
+                        type="button"
+                        class="theme-toggle"
+                        aria-label="Mode gelap"
+                        aria-pressed="false"
+                        title="Aktifkan mode gelap"
+                        data-theme-toggle
+                    >
+                        <x-layout.icon name="moon" class="theme-toggle-moon" />
+                        <x-layout.icon name="sun" class="theme-toggle-sun" />
+                    </button>
                     @if($user->isOwner())
                         <form action="{{ route('admin.business-unit-preferences.update') }}" method="POST" class="unit-focus-form" data-spa-submit>
                             @csrf

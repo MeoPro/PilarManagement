@@ -13,6 +13,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class PerformanceController extends Controller
@@ -212,6 +213,38 @@ class PerformanceController extends Controller
             $selectedAdminId,
         );
 
+        $ownerRevenueSummary = null;
+        if ($user->isOwner()) {
+            $baliCustomerRevenue = (float) DB::table('orders')
+                ->where('is_stock_order', false)
+                ->where('status', '!=', 'Cancel')
+                ->whereDate('created_at', '>=', $monthStart->toDateString())
+                ->whereDate('created_at', '<=', $monthEnd->toDateString())
+                ->sum('total_order');
+            $acceptedQuantitySql = 'CASE WHEN COALESCE(order_items.quality_good_quantity, 0) > 0 '
+                .'THEN CASE WHEN order_items.quality_good_quantity > order_items.qty '
+                .'THEN order_items.qty ELSE order_items.quality_good_quantity END '
+                ."WHEN order_items.status = 'Ready' THEN order_items.qty ELSE 0 END";
+            $factoryQuantitySql = "CASE WHEN order_items.source = 'Stock' THEN "
+                .'CASE WHEN ('.$acceptedQuantitySql.') > order_items.stock_factory_quantity '
+                .'THEN order_items.stock_factory_quantity ELSE ('.$acceptedQuantitySql.') END '
+                .'ELSE ('.$acceptedQuantitySql.') END';
+            $factoryRevenueToBali = (float) DB::table('order_items')
+                ->join('orders', 'orders.id', '=', 'order_items.order_id')
+                ->where('orders.is_stock_order', false)
+                ->where('orders.status', '!=', 'Cancel')
+                ->whereNotNull('order_items.factory_sale_price')
+                ->whereNotNull('order_items.factory_handover_at')
+                ->whereDate(DB::raw('COALESCE(order_items.pb_accepted_at, order_items.factory_handover_at)'), '>=', $monthStart->toDateString())
+                ->whereDate(DB::raw('COALESCE(order_items.pb_accepted_at, order_items.factory_handover_at)'), '<=', $monthEnd->toDateString())
+                ->sum(DB::raw('order_items.factory_sale_price * ('.$factoryQuantitySql.')'));
+            $ownerRevenueSummary = [
+                'bali_customer_revenue' => $baliCustomerRevenue,
+                'factory_revenue_to_bali' => $factoryRevenueToBali,
+                'difference' => $baliCustomerRevenue - $factoryRevenueToBali,
+            ];
+        }
+
         $businessUnits = [
             User::UNIT_BALI => 'Pilar Bali',
             User::UNIT_FACTORY => 'Pilar Factory',
@@ -230,6 +263,7 @@ class PerformanceController extends Controller
             'employeeTypes',
             'selectedAdminId',
             'adminActivity',
+            'ownerRevenueSummary',
             'monthStart',
             'monthEnd',
         ));

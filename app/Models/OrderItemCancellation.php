@@ -15,6 +15,7 @@ class OrderItemCancellation extends Model
         'decided_by_id',
         'stock_factory_quantity',
         'stock_business_unit',
+        'stock_stage',
         'decision_note',
         'decided_at',
     ];

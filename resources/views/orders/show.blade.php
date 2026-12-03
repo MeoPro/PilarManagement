@@ -79,49 +79,6 @@
             </div>
         </section>
 
-        @php($hasProductPhotos = $order->items->contains(fn ($item) => filled($item->image) || $item->status_evidence_images !== []))
-        @if($hasProductPhotos)
-            <section class="card order-receipt-photos">
-                <h2>Foto Produk</h2>
-                @foreach($order->items as $item)
-                    @if(filled($item->image) || $item->status_evidence_images !== [])
-                        <div class="order-receipt-photo-group">
-                            <h3>{{ $item->product }}</h3>
-                            <div class="order-receipt-photo-grid">
-                                @if(filled($item->image))
-                                    <a
-                                        class="order-receipt-photo"
-                                        href="{{ asset('storage/'.$item->image) }}"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                    >
-                                        <span>Foto produk</span>
-                                        <img
-                                            src="{{ asset('storage/'.$item->image) }}"
-                                            alt="Foto produk {{ $item->product }}"
-                                        >
-                                    </a>
-                                @endif
-                                @foreach($item->status_evidence_images as $imageIndex => $statusImage)
-                                    <a
-                                        class="order-receipt-photo"
-                                        href="{{ asset('storage/'.$statusImage) }}"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                    >
-                                        <span>Foto PB {{ $imageIndex + 1 }}</span>
-                                        <img
-                                            src="{{ asset('storage/'.$statusImage) }}"
-                                            alt="Foto order {{ $item->product }}"
-                                        >
-                                    </a>
-                                @endforeach
-                            </div>
-                        </div>
-                    @endif
-                @endforeach
-            </section>
-        @endif
 
         <section class="card order-receipt-total">
             <p><span>Total pesanan</span><strong>Rp {{ number_format((float) $order->total_order, 0, ',', '.') }}</strong></p>
@@ -246,6 +203,7 @@
                         @php($completedQuantity = $item->completed_quantity)
                         @php($productionQuantity = $item->production_quantity)
                         @php($serviceQuantity = $item->service_quantity)
+                        @php($pendingCancellationQuantity = $item->cancellationRequests->where('decision', 'pending')->sum('quantity'))
                         <tr
                             data-order-product-row
                             data-order-item-id="{{ $item->id }}"
@@ -259,7 +217,7 @@
                                 @if($item->sku)
                                     <small>SKU: {{ $item->sku }}</small>
                                 @endif
-                                @if($salesWorkflow && $order->status !== 'Cancel' && (int) $item->qty > 0)
+                                @if($salesWorkflow && $order->status !== 'Cancel' && (int) $item->qty > $pendingCancellationQuantity)
                                     <details class="order-item-cancellation">
                                         <summary>Permintaan batal</summary>
                                         <form
@@ -274,7 +232,7 @@
                                                 type="number"
                                                 name="quantity"
                                                 min="1"
-                                                max="{{ $item->qty }}"
+                                                max="{{ (int) $item->qty - $pendingCancellationQuantity }}"
                                                 value="1"
                                                 required
                                             >
@@ -307,6 +265,9 @@
                                     ])
                                     <small>
                                         Pembatalan {{ $cancellation->quantity }} unit · {{ $cancellationLabels[$cancellation->decision] ?? $cancellation->decision }}
+                                        @if($cancellation->stock_stage)
+                                            · {{ $cancellation->stock_stage === 'raw' ? 'Stok mentah' : 'Stok finishing' }}
+                                        @endif
                                         @if($cancellation->decision_note)
                                             · {{ $cancellation->decision_note }}
                                         @endif
@@ -323,12 +284,20 @@
                                             @csrf
                                             @method('PATCH')
                                             <label for="cancel-decision-{{ $cancellation->id }}">Keputusan PF</label>
-                                            <select id="cancel-decision-{{ $cancellation->id }}" name="decision" required>
-                                                <option value="approved">Setuju · keluarkan dari order</option>
-                                                <option value="stock">Stock · sisihkan hasil jadi ke stok PF</option>
-                                                <option value="rejected">Tolak · lanjutkan order</option>
+                                            <select id="cancel-decision-{{ $cancellation->id }}" name="decision" data-cancellation-decision required>
+                                                <option value="approved">Setujui batal</option>
+                                                <option value="stock">Alihkan ke stok</option>
+                                                <option value="rejected">Tolak pembatalan</option>
                                             </select>
-                                            <label for="cancel-stock-quantity-{{ $cancellation->id }}">Jumlah selesai masuk stok PF</label>
+                                            <div data-cancellation-stock-fields hidden>
+                                            <label for="cancel-stock-quantity-{{ $cancellation->id }}">Jumlah masuk stok</label>
+                                            <div data-cancellation-stock-stage-fields>
+                                            <label for="cancel-stock-stage-{{ $cancellation->id }}">Kondisi stok</label>
+                                            <select id="cancel-stock-stage-{{ $cancellation->id }}" name="stock_stage" data-cancellation-stock-stage disabled>
+                                                <option value="raw">Selesai produksi · belum finishing</option>
+                                                <option value="finished" @selected(in_array($item->factory_status, ['Finishing', 'Packing', 'Ready'], true))>Selesai finishing</option>
+                                            </select>
+                                            </div>
                                             <input
                                                 id="cancel-stock-quantity-{{ $cancellation->id }}"
                                                 type="number"
@@ -336,8 +305,10 @@
                                                 min="{{ $minimumStockQuantity }}"
                                                 max="{{ $maximumStockQuantity }}"
                                                 value="{{ $maximumStockQuantity }}"
+                                                disabled
                                             >
-                                            <small>Sisa pembatalan yang belum diproduksi akan dibuat sebagai order stok internal PF.</small>
+                                            <small>{{ $completedForCancellation }} unit selesai · maksimal {{ $maximumStockQuantity }} unit bisa masuk stok. Sisa pembatalan yang belum selesai menjadi order stok internal PF.</small>
+                                            </div>
                                             <label for="cancel-note-{{ $cancellation->id }}">Catatan keputusan (opsional)</label>
                                             <input id="cancel-note-{{ $cancellation->id }}" type="text" name="decision_note" maxlength="1000">
                                             <button type="submit" class="btn primary">Simpan keputusan</button>

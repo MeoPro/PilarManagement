@@ -24,7 +24,12 @@ class ProductStockController extends Controller
             403,
         );
 
+        $showAllProducts = $request->query('availability') === 'all';
         $products = Product::query()
+            ->when(! $showAllProducts, fn ($query) => $query->whereHas(
+                'stockBalances',
+                fn ($stockQuery) => $stockQuery->where('quantity', '>', 0),
+            ))
             ->with([
                 'category:id,name',
                 'stockBalances' => fn ($query) => $query->whereIn('business_unit', [
@@ -38,6 +43,7 @@ class ProductStockController extends Controller
 
         return view('product-stock.index', [
             'products' => $products,
+            'showAllProducts' => $showAllProducts,
             'showBaliPrice' => $unit === User::UNIT_BALI,
             'showFactoryPrice' => $unit === User::UNIT_FACTORY,
         ]);
@@ -56,6 +62,7 @@ class ProductStockController extends Controller
 
         $validated = $request->validate([
             'quantity' => ['required', 'integer', 'min:1', 'max:1000000'],
+            'stock_stage' => ['required', 'in:raw,finished'],
         ]);
 
         DB::transaction(function () use ($product, $user, $validated): void {
@@ -69,6 +76,7 @@ class ProductStockController extends Controller
             $stock = ProductStock::query()
                 ->where('product_id', $lockedProduct->id)
                 ->where('business_unit', User::UNIT_FACTORY)
+                ->where('stock_stage', $validated['stock_stage'])
                 ->lockForUpdate()
                 ->first();
             $currentQuantity = (int) ($stock?->quantity ?? 0);
@@ -83,6 +91,7 @@ class ProductStockController extends Controller
                 ProductStock::create([
                     'product_id' => $lockedProduct->id,
                     'business_unit' => User::UNIT_FACTORY,
+                    'stock_stage' => $validated['stock_stage'],
                     'quantity' => $newQuantity,
                     'updated_by_id' => $user->id,
                 ]);
@@ -112,11 +121,22 @@ class ProductStockController extends Controller
 
         $validated = $request->validate([
             'source_business_unit' => ['required', 'in:bali,factory'],
-            'destination_business_unit' => ['required', 'in:bali,factory', 'different:source_business_unit'],
+            'destination_business_unit' => ['required', 'in:bali,factory'],
+            'stock_stage' => ['required', 'in:raw,finished'],
+            'destination_stock_stage' => ['nullable', 'in:raw,finished'],
             'quantity' => ['required', 'integer', 'min:1', 'max:1000000'],
         ]);
+        $destinationStockStage = $validated['destination_stock_stage'] ?? $validated['stock_stage'];
+        if (
+            $validated['source_business_unit'] === $validated['destination_business_unit']
+            && $validated['stock_stage'] === $destinationStockStage
+        ) {
+            throw ValidationException::withMessages([
+                'destination_stock_stage' => 'Pilih lokasi atau kondisi stok tujuan yang berbeda.',
+            ]);
+        }
 
-        DB::transaction(function () use ($product, $user, $validated): void {
+        DB::transaction(function () use ($product, $user, $validated, $destinationStockStage): void {
             $lockedProduct = Product::query()->lockForUpdate()->findOrFail($product->id);
             if ($lockedProduct->factory_sale_price === null) {
                 throw ValidationException::withMessages([
@@ -127,6 +147,7 @@ class ProductStockController extends Controller
             $source = ProductStock::query()
                 ->where('product_id', $lockedProduct->id)
                 ->where('business_unit', $validated['source_business_unit'])
+                ->where('stock_stage', $validated['stock_stage'])
                 ->lockForUpdate()
                 ->first();
             $quantity = (int) $validated['quantity'];
@@ -142,6 +163,7 @@ class ProductStockController extends Controller
             $destination = ProductStock::query()
                 ->where('product_id', $lockedProduct->id)
                 ->where('business_unit', $validated['destination_business_unit'])
+                ->where('stock_stage', $destinationStockStage)
                 ->lockForUpdate()
                 ->first();
             $destinationQuantity = (int) ($destination?->quantity ?? 0);
@@ -160,6 +182,7 @@ class ProductStockController extends Controller
                 ProductStock::create([
                     'product_id' => $lockedProduct->id,
                     'business_unit' => $validated['destination_business_unit'],
+                    'stock_stage' => $destinationStockStage,
                     'quantity' => $quantity,
                     'updated_by_id' => $user->id,
                 ]);
