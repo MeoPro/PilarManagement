@@ -10,6 +10,10 @@ class OrderItemCancellation extends Model
     protected $fillable = [
         'order_item_id',
         'quantity',
+        'approved_quantity',
+        'refund_amount',
+        'refunded_by_id',
+        'refunded_at',
         'decision',
         'requested_by_id',
         'decided_by_id',
@@ -24,6 +28,9 @@ class OrderItemCancellation extends Model
     {
         return [
             'quantity' => 'integer',
+            'approved_quantity' => 'integer',
+            'refund_amount' => 'decimal:2',
+            'refunded_at' => 'datetime',
             'stock_factory_quantity' => 'integer',
             'decided_at' => 'datetime',
         ];

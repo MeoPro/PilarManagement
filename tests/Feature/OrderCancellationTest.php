@@ -69,6 +69,7 @@ test('PB can request cancellation for an entire order and PF approval reduces it
         $this->actingAs($factoryAdmin)
             ->patch(route('order-item-cancellations.update', $cancellation), [
                 'decision' => 'approved',
+                'approved_quantity' => $cancellation->quantity,
             ])
             ->assertRedirect();
     }
@@ -101,4 +102,36 @@ test('PF cannot request cancellation of a PB customer order', function () {
         ->assertForbidden();
 
     $this->assertDatabaseCount('order_item_cancellations', 0);
+});
+
+test('PB receives the success flash after requesting cancellation for an order item', function () {
+    $baliAdmin = User::factory()->admin()->create();
+    $order = Order::create([
+        'order_id' => 'ORDER-ITEM-CANCEL-FLASH',
+        'guest_name' => 'Cancellation Guest',
+        'total_order' => 100,
+        'status' => 'Proses Produksi',
+    ]);
+    $item = $order->items()->create([
+        'product' => 'Cancellation Item',
+        'qty' => 2,
+        'price' => 50,
+        'source' => 'Order',
+        'status' => 'Produksi',
+    ]);
+
+    $this->actingAs($baliAdmin)
+        ->post(route('order-items.cancellations.store', $item), [
+            'quantity' => 1,
+            'reason' => 'Customer changed their mind.',
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Permintaan pembatalan dikirim ke Pilar Factory untuk keputusan.');
+
+    $this->assertDatabaseHas('order_item_cancellations', [
+        'order_item_id' => $item->id,
+        'quantity' => 1,
+        'decision' => 'pending',
+        'decision_note' => 'Customer changed their mind.',
+    ]);
 });

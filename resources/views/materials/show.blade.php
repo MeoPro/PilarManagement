@@ -108,7 +108,7 @@
                 <tbody>
                     @forelse($transactions as $transaction)
                         <tr>
-                            <td>{{ $transaction->occurred_at->copy()->setTimezone($timezone)->format('d/m/Y H:i') }} {{ $timezoneLabel }}</td>
+                            <td>{{ $transaction->occurred_at->copy()->setTimezone($timezone)->format('M d Y H:i') }} {{ $timezoneLabel }}</td>
                             <td>{{ $transaction->type === 'in' ? 'Masuk' : 'Keluar' }}</td>
                             <td>{{ $transaction->quantity_display }} {{ $material->unit }}</td>
                             <td>Rp {{ number_format((float) $transaction->unit_price, 2, ',', '.') }}</td>

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\FactoryPerformanceSetting;
 use App\Models\Subcontractor;
 use App\Models\SubcontractorAssignment;
 use Illuminate\Database\Eloquent\Builder;
@@ -17,11 +18,13 @@ class SubcontractorController extends Controller
         abort_unless(request()->user()->isFactoryWorkflow(), 403);
 
         $subcontractors = Subcontractor::query()
+            ->withActiveCapacity()
             ->addSelect($this->metricSubqueries())
             ->orderBy('name')
             ->paginate(20);
+        $monthlyCapacityPerEmployee = FactoryPerformanceSetting::current()->monthly_capacity_per_employee;
 
-        return view('subcontractors.index', compact('subcontractors'));
+        return view('subcontractors.index', compact('subcontractors', 'monthlyCapacityPerEmployee'));
     }
 
     public function create(): View
@@ -42,7 +45,7 @@ class SubcontractorController extends Controller
 
         return redirect()
             ->route('subcontractors.show', $subcontractor)
-            ->with('success', 'Data subkontraktor berhasil ditambahkan.');
+            ->with('success', 'Data subcon berhasil ditambahkan.');
     }
 
     public function show(Subcontractor $subcontractor): View
@@ -50,8 +53,10 @@ class SubcontractorController extends Controller
         abort_unless(request()->user()->isFactoryWorkflow(), 403);
 
         $subcontractor = Subcontractor::query()
+            ->withActiveCapacity()
             ->addSelect($this->metricSubqueries())
             ->findOrFail($subcontractor->id);
+        $monthlyCapacityPerEmployee = FactoryPerformanceSetting::current()->monthly_capacity_per_employee;
 
         $assignments = $subcontractor->assignments()
             ->whereNull('cancelled_at')
@@ -74,7 +79,12 @@ class SubcontractorController extends Controller
             ->orderBy('category_name')
             ->get();
 
-        return view('subcontractors.show', compact('subcontractor', 'categoryBreakdown', 'assignments'));
+        return view('subcontractors.show', compact(
+            'subcontractor',
+            'categoryBreakdown',
+            'assignments',
+            'monthlyCapacityPerEmployee',
+        ));
     }
 
     public function edit(Subcontractor $subcontractor): View
@@ -95,7 +105,7 @@ class SubcontractorController extends Controller
 
         return redirect()
             ->route('subcontractors.show', $subcontractor)
-            ->with('success', 'Data subkontraktor berhasil diperbarui.');
+            ->with('success', 'Data subcon berhasil diperbarui.');
     }
 
     /**
@@ -108,6 +118,7 @@ class SubcontractorController extends Controller
             'phone' => ['nullable', 'string', 'max:50'],
             'email' => ['nullable', 'email', 'max:255'],
             'address' => ['nullable', 'string', 'max:5000'],
+            'employee_count' => ['required', 'integer', 'min:0'],
             'is_active' => ['required', 'boolean'],
         ]);
     }

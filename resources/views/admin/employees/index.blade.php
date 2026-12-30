@@ -17,10 +17,35 @@
     </div>
 </div>
 
-<nav class="attendance-type-tabs" aria-label="Jenis karyawan">
-    <a class="btn {{ $employeeTypeFilter === '' ? 'primary' : '' }}" href="{{ route('admin.employees.index', ['business_unit' => $unitFilter]) }}">Semua</a>
-    <a class="btn {{ $employeeTypeFilter === 'Harian' ? 'primary' : '' }}" href="{{ route('admin.employees.index', ['business_unit' => $unitFilter, 'employee_type' => 'Harian']) }}">Harian</a>
-    <a class="btn {{ $employeeTypeFilter === 'Borongan' ? 'primary' : '' }}" href="{{ route('admin.employees.index', ['business_unit' => $unitFilter, 'employee_type' => 'Borongan']) }}">Borongan</a>
+<section class="order-summary-grid" aria-label="Ringkasan karyawan">
+    <article class="order-summary-card is-completed" data-employee-departure-count="{{ $employeeDepartureCount }}">
+        <span>Karyawan keluar</span>
+        <strong>{{ number_format($employeeDepartureCount) }}</strong>
+        <small>Total kumulatif Berhenti/Pecat</small>
+    </article>
+</section>
+
+<nav class="employee-filter-tabs" aria-label="Filter jenis karyawan">
+    <a
+        class="employee-filter-tab {{ $employeeTypeFilter === '' ? 'is-active' : '' }}"
+        href="{{ route('admin.employees.index', ['business_unit' => $unitFilter]) }}"
+        @if($employeeTypeFilter === '') aria-current="page" @endif
+    >Semua</a>
+    <a
+        class="employee-filter-tab {{ $employeeTypeFilter === 'Harian' ? 'is-active' : '' }}"
+        href="{{ route('admin.employees.index', ['business_unit' => $unitFilter, 'employee_type' => 'Harian']) }}"
+        @if($employeeTypeFilter === 'Harian') aria-current="page" @endif
+    >Harian</a>
+    <a
+        class="employee-filter-tab {{ $employeeTypeFilter === 'Tukang' ? 'is-active' : '' }}"
+        href="{{ route('admin.employees.index', ['business_unit' => $unitFilter, 'employee_type' => 'Tukang']) }}"
+        @if($employeeTypeFilter === 'Tukang') aria-current="page" @endif
+    >Tukang</a>
+    <a
+        class="employee-filter-tab {{ $employeeTypeFilter === 'Borongan' ? 'is-active' : '' }}"
+        href="{{ route('admin.employees.index', ['business_unit' => $unitFilter, 'employee_type' => 'Borongan']) }}"
+        @if($employeeTypeFilter === 'Borongan') aria-current="page" @endif
+    >Borongan</a>
 </nav>
 
     @if(session('success'))
@@ -31,7 +56,7 @@
     @endif
 
     @if($canSelectUnit)
-        <form action="{{ route('admin.employees.index') }}" method="GET" class="search-form">
+        <form action="{{ route('admin.employees.index') }}" method="GET" class="search-form employee-unit-filter">
             <select name="business_unit" aria-label="Filter unit karyawan">
                 <option value="">Semua Unit</option>
                 @foreach($businessUnits as $unit => $label)
@@ -76,7 +101,13 @@
                                 </span>
                             @endif
                         </td>
-                        <td>{{ $employee->full_name }}</td>
+                        <td>
+                            @if(auth()->user()->canAccessMenu('attendance'))
+                                <a href="{{ route('admin.employees.attendance-history', $employee) }}">{{ $employee->full_name }}</a>
+                            @else
+                                {{ $employee->full_name }}
+                            @endif
+                        </td>
                         <td>{{ $employee->address }}</td>
                         <td>{{ $employee->phone ?? '-' }}</td>
                         <td>{{ $employee->email ?? '-' }}</td>
@@ -86,8 +117,8 @@
                         <td>
                             {{ $employee->employee_type }}
                         </td>
-                        <td>{{ $employee->daily_wage !== null ? 'Rp '.number_format($employee->daily_wage, 0, '.', ',') : '-' }}</td>
-                        <td>{{ $employee->started_at->format('d/m/Y') }}</td>
+                        <td>{{ $employee->employee_type === 'Harian' && $employee->daily_wage !== null ? 'Rp '.number_format($employee->daily_wage, 0, '.', ',') : '-' }}</td>
+                        <td>{{ $employee->started_at->format('M d Y') }}</td>
                         <td>{{ $employee->status }}</td>
                         <td>
                             <div class="order-row-actions">
@@ -99,13 +130,15 @@
                                         <x-layout.icon name="eye" />
                                     </a>
                                 @endif
-                                <form action="{{ route('admin.employees.destroy', $employee) }}" method="POST" onsubmit="return confirm('Hapus data karyawan ini?')">
-                                    @csrf
-                                    @method('DELETE')
-                                    <button type="submit" class="icon-button delete-button" aria-label="Hapus karyawan {{ $employee->full_name }}" title="Hapus karyawan">
-                                        <x-layout.icon name="trash" />
-                                    </button>
-                                </form>
+                                @if(auth()->user()->isOwner())
+                                    <form action="{{ route('admin.employees.destroy', $employee) }}" method="POST" onsubmit="return confirm('Hapus data karyawan ini?')">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="icon-button delete-button" aria-label="Hapus karyawan {{ $employee->full_name }}" title="Hapus karyawan">
+                                            <x-layout.icon name="trash" />
+                                        </button>
+                                    </form>
+                                @endif
                             </div>
                         </td>
                     </tr>

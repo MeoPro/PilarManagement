@@ -1,6 +1,10 @@
 <div class="piecework-item-list" data-piecework-list>
     @foreach($oldItems as $itemIndex => $item)
-        @php($employeeAssignments = $employee->pieceworkAssignments->filter(fn ($assignment) => $assignment->order_item_id && $assignment->orderItem?->order))
+        @php($employeeAssignments = $employee->pieceworkAssignments->filter(fn ($assignment) => $assignment->order_item_id
+            && $assignment->orderItem?->order
+            && ! in_array($assignment->orderItem->factory_status, ['None', 'New'], true)
+            && (filled($assignment->orderItem->factory_drawing_image) || filled($assignment->orderItem->catalogProduct?->factory_mockup))
+            && ($assignment->orderItem->factory_sale_price !== null || $assignment->orderItem->catalogProduct?->factory_sale_price !== null)))
         <div class="piecework-item-row" data-piecework-item>
             @if($employee->business_unit === \App\Models\User::UNIT_FACTORY)
                 <label>
@@ -23,14 +27,24 @@
                         <option value="">Pilih produk order</option>
                         @foreach($pieceworkOrders as $pieceworkOrder)
                             @foreach($pieceworkOrder->items as $orderProduct)
-                                <option
-                                    value="{{ $orderProduct->id }}"
-                                    data-order-id="{{ $pieceworkOrder->id }}"
-                                    data-product="{{ $orderProduct->product }}"
-                                    @selected((string) ($item['order_item_id'] ?? '') === (string) $orderProduct->id && empty($item['assignment_id']))
-                                >
-                                    {{ $orderProduct->product }} · tanpa penugasan (sisa {{ $orderProduct->factory_status === 'Service' ? $orderProduct->factory_production_qty_remaining : $orderProduct->factory_qty_remaining }})
-                                </option>
+                                @php($hasActiveAssignment = in_array($workType, ['Tukang', 'Borongan'], true) && $orderProduct->pieceworkAssignments->isNotEmpty())
+                                @if(!$hasActiveAssignment)
+                                    @php($availableQuantity = $workType === 'Borongan'
+                                        ? (int) $orderProduct->borongan_finishing_quantity_available
+                                        : (int) ($orderProduct->factory_status === 'Service'
+                                            ? $orderProduct->factory_production_qty_remaining
+                                            : $orderProduct->factory_qty_remaining))
+                                    <option
+                                        value="{{ $orderProduct->id }}"
+                                        data-order-id="{{ $pieceworkOrder->id }}"
+                                        data-product="{{ $orderProduct->product }}"
+                                        data-available="{{ $availableQuantity }}"
+                                        @disabled($availableQuantity <= 0)
+                                        @selected((string) ($item['order_item_id'] ?? '') === (string) $orderProduct->id && empty($item['assignment_id']))
+                                    >
+                                        {{ $orderProduct->product }} · tanpa penugasan (sisa {{ $availableQuantity }})
+                                    </option>
+                                @endif
                             @endforeach
                         @endforeach
                         @foreach($employeeAssignments as $assignment)
@@ -63,6 +77,13 @@
             <label>
                 <span>Jumlah</span>
                 <input class="piecework-quantity-input" type="number" name="piecework_items[{{ $itemIndex }}][quantity]" value="{{ filled($item['quantity'] ?? null) ? $item['quantity'] : 1 }}" min="1" step="1" data-piecework-quantity required>
+            </label>
+            <label>
+                <span>Kualitas</span>
+                <select name="piecework_items[{{ $itemIndex }}][quality_result]" required>
+                    <option value="Bagus" @selected(($item['quality_result'] ?? 'Bagus') === 'Bagus')>Bagus</option>
+                    <option value="Kurang" @selected(($item['quality_result'] ?? '') === 'Kurang')>Kurang</option>
+                </select>
             </label>
             <label>
                 <span>Harga per barang</span>

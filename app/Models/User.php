@@ -211,13 +211,15 @@ class User extends Authenticatable
             'revenue' => 'Omzet',
             'order_products' => 'Produk Orderan',
             'product_stock' => 'Stock Produk',
+            'wood_stock' => 'Stock Kayu',
             'employees' => 'Karyawan',
             'attendance' => 'Absensi',
+            'stock_losses' => 'Kerugian',
             'performance' => 'Peforma',
         ];
 
         return match ($unit) {
-            self::UNIT_BALI => $sharedMenus + [
+            self::UNIT_BALI => ['order_products' => 'Produk Sampai'] + $sharedMenus + [
                 'products' => 'Katalog Produk',
                 'guests' => 'Daftar Tamu',
                 'categories' => 'Kategori Produk',
@@ -226,8 +228,10 @@ class User extends Authenticatable
                 'expenses' => 'Pengeluaran',
             ],
             self::UNIT_FACTORY => $sharedMenus + [
+                'wood_stock' => 'Stock Kayu',
+                'stock_entries' => 'SPK Stock',
                 'subcontractor_products' => 'Produk Subcon',
-                'subcontractors' => 'Subkontraktor',
+                'subcontractors' => 'Subcon',
                 'materials' => 'Material',
                 'expenses' => 'Pengeluaran',
             ],

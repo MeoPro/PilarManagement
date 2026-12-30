@@ -236,7 +236,7 @@ class OrderCommentController extends Controller
                 'business_unit' => $recipient->comment->business_unit,
                 'body' => Str::limit($recipient->comment->body, 140),
                 'has_replies' => $recipient->comment->replies_count > 0,
-                'created_at' => $recipient->comment->created_at->copy()->setTimezone($timezone)->format('d/m/Y H:i').' '.$timezoneLabel,
+                'created_at' => $recipient->comment->created_at->copy()->setTimezone($timezone)->format('M d Y H:i').' '.$timezoneLabel,
             ])->values(),
         ]);
     }

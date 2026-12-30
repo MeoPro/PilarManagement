@@ -245,12 +245,11 @@
                         <tr>
                             <th>Produk</th>
                             <th>Kategori</th>
-                            <th>Ukuran (P x L x T)</th>
-                            <th>Qty</th>
-                            <th>Harga</th>
-                            <th>Warna</th>
+                            <th>Ukuran / Warna</th>
+                            <th>Harga / Qty</th>
                             <th>Sumber</th>
                             <th>Status</th>
+                            <th>Gambar</th>
                             <th>Aksi</th>
                         </tr>
                     </thead>
@@ -525,18 +524,11 @@
 
         row.innerHTML = `
 
-            <td>
+            <td data-label="Produk">
 
                 <div class="order-product-identity">
-                    <input
-                        type="text"
-                        name="items[${productIndex}][sku]"
-                        maxlength="100"
-                        aria-label="SKU produk (opsional)"
-                        placeholder="SKU"
-                    >
                     <div class="product-selector">
-                        <span class="order-product-inline-images" data-order-product-images hidden aria-label="Foto produk dan gambar kerja"></span>
+                        <span class="order-product-inline-images" data-order-product-images hidden aria-label="Foto produk"></span>
                         <input
                             type="text"
                             name="items[${productIndex}][product]"
@@ -545,7 +537,7 @@
                             aria-autocomplete="list"
                             aria-expanded="false"
                             aria-controls="product-suggestions-${productIndex}"
-                            placeholder="Ketik nama produk"
+                            placeholder="Nama produk"
                             oninput="handleProductInput(this)"
                             onfocus="showProductSuggestions(this)"
                             onkeydown="handleProductSuggestionKeydown(event, this)"
@@ -564,17 +556,22 @@
                             hidden
                         ></div>
                     </div>
+                    <label class="order-form-subfield">
+                        <span>SKU</span>
+                        <input
+                            type="text"
+                            class="order-product-sku-input"
+                            name="items[${productIndex}][sku]"
+                            maxlength="100"
+                            aria-label="SKU produk (opsional)"
+                            placeholder="SKU"
+                        >
+                    </label>
                 </div>
-                <div
-                    class="order-mockup-gallery"
-                    data-catalog-mockup-preview
-                    hidden
-                ></div>
-
             </td>
 
 
-            <td>
+            <td data-label="Kategori">
 
                 <div class="category-wrapper">
 
@@ -583,7 +580,7 @@
                         class="category-search"
                         list="category-options"
                         autocomplete="off"
-                        placeholder="Ketik kategori"
+                        placeholder="Kategori"
                         oninput="updateCategoryId(this)"
                     >
 
@@ -596,10 +593,12 @@
                     @if(auth()->user()->canAccessMenu('categories'))
                         <button
                             type="button"
-                            class="btn btn-success"
+                            class="btn btn-success icon-button order-category-add-button"
+                            aria-label="Tambah kategori"
+                            title="Tambah kategori"
                             onclick="openCategoryModal(this)"
                         >
-                            +
+                            <x-layout.icon name="plus" />
                         </button>
                     @endif
 
@@ -608,75 +607,78 @@
             </td>
 
 
-            <td>
-                <input
-                    type="text"
-                    name="items[${productIndex}][dimensions]"
-                    data-furniture-dimensions
-                    placeholder="Contoh: 10 10 10"
-                    maxlength="100"
-                    required
-                >
-            </td>
-
-
-            <td>
-
-                <input
-                    type="number"
-                    name="items[${productIndex}][qty]"
-                    value="1"
-                    min="1"
-                    required
-                    oninput="refreshStockSources(); calculateTotal()"
-                >
-
-            </td>
-
-
-            <td>
-
-                <input
-                    type="text"
-                    inputmode="decimal"
-                    class="price-input"
-                    name="items[${productIndex}][price]"
-                    required
-                    data-money-input
-                    oninput="formatPriceInput(this); calculateTotal()"
-                >
-
-            </td>
-
-
-            <td>
-
-                <div class="category-wrapper">
-
-                    <input
-                        type="text"
-                        name="items[${productIndex}][color]"
-                        class="color-search"
-                        list="color-options"
-                        autocomplete="off"
-                        placeholder="Cari warna"
-                        oninput="updateCatalogProductForColor(this)"
-                    >
-
-                    <button
-                        type="button"
-                        class="btn btn-success"
-                        onclick="openColorModal(this)"
-                    >
-                        +
-                    </button>
-
+            <td data-label="Ukuran / Warna">
+                <div class="order-form-field-stack">
+                    <label class="order-form-subfield">
+                        <input
+                            type="text"
+                            name="items[${productIndex}][dimensions]"
+                            data-furniture-dimensions
+                            aria-label="Ukuran produk"
+                            placeholder="Contoh: 10 10 10"
+                            maxlength="100"
+                            required
+                        >
+                    </label>
+                    <div class="order-form-subfield">
+                        <span>Warna</span>
+                        <div class="category-wrapper">
+                            <input
+                                type="text"
+                                name="items[${productIndex}][color]"
+                                class="color-search"
+                                list="color-options"
+                                autocomplete="off"
+                                aria-label="Warna produk"
+                                placeholder="Warna"
+                                oninput="updateCatalogProductForColor(this)"
+                            >
+                            <button
+                                type="button"
+                                class="btn btn-success"
+                                onclick="openColorModal(this)"
+                                aria-label="Tambah warna"
+                                title="Tambah warna"
+                            >
+                                +
+                            </button>
+                        </div>
+                    </div>
                 </div>
+            </td>
 
+            <td data-label="Harga / Qty">
+                <div class="order-form-field-stack">
+                    <label class="order-form-subfield">
+                        <input
+                            type="text"
+                            inputmode="decimal"
+                            class="price-input"
+                            name="items[${productIndex}][price]"
+                            aria-label="Harga produk"
+                            required
+                            data-money-input
+                            data-clear-zero-on-focus
+                            oninput="formatPriceInput(this); calculateTotal()"
+                        >
+                    </label>
+                    <label class="order-form-subfield">
+                        <span>Qty</span>
+                        <input
+                            type="number"
+                            name="items[${productIndex}][qty]"
+                            value="1"
+                            min="1"
+                            aria-label="Jumlah produk"
+                            required
+                            oninput="refreshStockSources(); calculateTotal()"
+                        >
+                    </label>
+                </div>
             </td>
 
 
-            <td>
+            <td data-label="Sumber">
                 <select
                     name="items[${productIndex}][source]"
                     aria-label="Sumber produk"
@@ -699,10 +701,20 @@
             </td>
 
 
-            <td><span>New</span></td>
+            <td data-label="Status"><span>New</span></td>
 
 
-            <td>
+            <td class="order-form-image-cell" data-label="Gambar">
+                <div
+                    class="order-mockup-gallery"
+                    data-catalog-mockup-preview
+                    hidden
+                ></div>
+            <small class="muted">Foto dapat ditambahkan setelah order disimpan melalui detail order.</small>
+            </td>
+
+
+            <td data-label="Aksi">
 
                 <button
                     type="button"
@@ -980,18 +992,15 @@
         const productImages = row.querySelector('[data-order-product-images]');
         if (productImages) {
             productImages.replaceChildren();
-            (product?.image_urls ?? []).forEach((imageUrl, imageIndex) => {
-                if (!imageUrl) {
-                    return;
-                }
-
+            const productImageUrl = product?.image_urls?.[0];
+            if (productImageUrl) {
                 const image = document.createElement('img');
-                image.src = imageUrl;
-                image.alt = `${imageIndex === 0 ? 'Foto produk' : 'Gambar kerja'} ${product.name}`;
+                image.src = productImageUrl;
+                image.alt = `Foto produk ${product.name}`;
                 image.loading = 'lazy';
                 productImages.appendChild(image);
-            });
-            productImages.hidden = !(product?.image_urls ?? []).some(Boolean);
+            }
+            productImages.hidden = !productImageUrl;
         }
 
         const preview = row.querySelector('[data-catalog-mockup-preview]');
@@ -1001,16 +1010,57 @@
 
         preview.replaceChildren();
 
-        (product?.mockup_urls ?? []).forEach(mockupUrl => {
+        const mockupUrls = (product?.mockup_urls ?? []).filter(Boolean);
+        mockupUrls.forEach((mockupUrl, imageIndex) => {
             const image = document.createElement('img');
             image.className = 'product-catalog-photo';
             image.src = mockupUrl;
-            image.alt = `Mockup ${product.name}`;
+            image.alt = `Gambar 1 · Mockup PB ${product.name}`;
             preview.appendChild(image);
+
+            if (imageIndex > 0) {
+                image.dataset.additionalCatalogMockup = '';
+                image.hidden = true;
+            }
         });
 
-        preview.hidden = (product?.mockup_urls ?? []).length === 0;
+        const factoryMockupUrl = product?.image_urls?.[1];
+        if (factoryMockupUrl) {
+            const factoryMockup = document.createElement('img');
+            factoryMockup.className = 'product-catalog-photo';
+            factoryMockup.src = factoryMockupUrl;
+            factoryMockup.alt = `Gambar 2 · Mockup PF ${product.name}`;
+            factoryMockup.loading = 'lazy';
+            preview.appendChild(factoryMockup);
+        }
+
+        if (mockupUrls.length > 1) {
+            const toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'btn order-mockup-gallery-toggle';
+            toggle.dataset.catalogMockupToggle = '';
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.textContent = 'Gambar lain';
+            preview.appendChild(toggle);
+        }
+
+        preview.hidden = mockupUrls.length === 0 && !factoryMockupUrl;
     }
+
+    document.addEventListener('click', (event) => {
+        const toggle = event.target.closest('[data-catalog-mockup-toggle]');
+        if (!toggle) {
+            return;
+        }
+
+        const preview = toggle.closest('[data-catalog-mockup-preview]');
+        const isExpanded = toggle.getAttribute('aria-expanded') !== 'true';
+        preview.querySelectorAll('[data-additional-catalog-mockup]').forEach(image => {
+            image.hidden = !isExpanded;
+        });
+        toggle.setAttribute('aria-expanded', String(isExpanded));
+        toggle.textContent = isExpanded ? 'Sembunyikan' : 'Gambar lain';
+    });
 
     function updateStockSource(row, applyDefault = false)
     {
@@ -1019,8 +1069,8 @@
         }
 
         const sourceInput = row.querySelector('[name$="[source]"]');
+        const stockOption = sourceInput?.querySelector('option[value="Stock"]');
         const productId = row.querySelector('[name$="[product_id]"]')?.value;
-        const quantity = Number(row.querySelector('[name$="[qty]"]')?.value ?? 1);
         const product = catalogProducts.find(candidate => String(candidate.id) === String(productId));
         const stockStageInput = row.querySelector('[name$="[stock_stage]"]');
         const stockStageControls = row.querySelector('[data-stock-stage-controls]');
@@ -1028,11 +1078,6 @@
             raw: Number(product?.stock_bali_raw_quantity ?? 0) + Number(product?.stock_factory_raw_quantity ?? 0),
             finished: Number(product?.stock_bali_finished_quantity ?? 0) + Number(product?.stock_factory_finished_quantity ?? 0),
         };
-        const rows = [...document.querySelectorAll('#product-container tr')];
-        const rowIndex = rows.indexOf(row);
-        const earlierProductRows = rows.slice(0, rowIndex).filter(earlierRow =>
-            String(earlierRow.querySelector('[name$="[product_id]"]')?.value) === String(productId)
-        );
         if (stockStageInput && !stockStageInput.dataset.userSelected) {
             stockStageInput.value = stockByStage.finished > 0 ? 'finished' : 'raw';
         }
@@ -1040,21 +1085,21 @@
         const selectedStage = stockStageInput?.value ?? 'finished';
         const stockQuantity = stockByStage[selectedStage] ?? 0;
         const canUseStock = product && product.has_factory_sale_price && stockQuantity > 0;
-        let remainingStock = stockQuantity;
-        for (const earlierRow of earlierProductRows) {
-            const earlierSource = earlierRow.querySelector('[name$="[source]"]')?.value;
-            const earlierStage = earlierRow.querySelector('[name$="[stock_stage]"]')?.value;
-            if (earlierSource === 'Stock' && earlierStage === selectedStage) {
-                const earlierQuantity = Number(earlierRow.querySelector('[name$="[qty]"]')?.value ?? 0);
-                remainingStock = Math.max(0, remainingStock - Math.min(remainingStock, earlierQuantity));
-            }
-        }
+        const remainingStock = stockQuantity;
 
-        const stockUsed = Math.min(remainingStock, quantity);
         const canUseRemainingStock = canUseStock && remainingStock > 0;
 
+        if (stockOption) {
+            stockOption.disabled = !canUseRemainingStock;
+        }
+
+        if (sourceInput?.value === 'Stock' && !canUseRemainingStock) {
+            sourceInput.value = 'Order';
+            delete sourceInput.dataset.userSelected;
+        }
+
         if (sourceInput && applyDefault && !sourceInput.dataset.userSelected) {
-            sourceInput.value = canUseRemainingStock && earlierProductRows.length === 0 ? 'Stock' : 'Order';
+            sourceInput.value = canUseRemainingStock ? 'Stock' : 'Order';
         }
 
         if (stockStageControls) {
@@ -1066,9 +1111,7 @@
             sourceLabel.textContent = sourceInput?.value === 'Stock'
                 ? remainingStock === 0
                     ? `Stok ${selectedStage === 'raw' ? 'mentah' : 'finishing'} habis`
-                    : stockUsed < quantity
-                        ? `Stok ${selectedStage === 'raw' ? 'mentah' : 'finishing'} ${stockUsed} · Produksi ${quantity - stockUsed}`
-                        : `Stok ${selectedStage === 'raw' ? 'mentah' : 'finishing'} · ${stockUsed} unit`
+                    : `Tersedia ${remainingStock} unit · menunggu konfirmasi PF`
                 : 'Order · Produksi PF';
         }
     }
@@ -1324,7 +1367,11 @@
                 activeGuestInput.value = guest.name;
                 activeGuestInput.closest('.guest-wrapper').querySelector('[name="guest_id"]').value = guest.id;
                 activeGuestInput.closest('.guest-wrapper').querySelector('[name="guest_name"]').value = guest.name;
-                activeGuestInput.closest('.row').querySelector('[name="guest_address"]').value = guest.address ?? '';
+                const addressInput = activeGuestInput.closest('form').querySelector('[name="guest_address"]');
+                addressInput.value = guest.address ?? '';
+                if (guest.address) {
+                    addressInput.closest('details').open = true;
+                }
             }
 
             setGuestSource('');

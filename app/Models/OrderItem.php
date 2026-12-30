@@ -11,6 +11,14 @@ class OrderItem extends Model
 {
     public const STATUSES_REQUIRING_PHOTO = ['Produksi', 'Distribusi'];
 
+    public const STOCK_REVIEW_PENDING_FACTORY = 'pending_factory';
+
+    public const STOCK_REVIEW_PENDING_BALI = 'pending_bali';
+
+    public const STOCK_REVIEW_APPROVED = 'approved';
+
+    public const STOCK_REVIEW_DECLINED = 'declined';
+
     protected $fillable = [
         'order_id',
         'product',
@@ -21,16 +29,20 @@ class OrderItem extends Model
         'subcontractor_id',
         'qty',
         'qty_completed',
+        'borongan_finished_quantity',
         'factory_status',
         'price',
         'color',
         'source',
         'stock_stage',
+        'stock_review_status',
+        'stock_confirmed_quantity',
         'status',
         'image',
         'status_image',
         'status_images',
         'factory_drawing_image',
+        'factory_drawing_images',
         'factory_sale_price',
         'factory_price_set_at',
         'factory_handover_at',
@@ -40,7 +52,10 @@ class OrderItem extends Model
         'stock_factory_quantity',
         'stock_received_quantity',
         'stock_added_quantity',
+        'stock_reserved_quantity',
         'packed_quantity',
+        'factory_shipped_quantity',
+        'customer_shipped_quantity',
         'quality_good_quantity',
         'quality_damaged_quantity',
         'quality_short_quantity',
@@ -54,10 +69,15 @@ class OrderItem extends Model
         'pb_accepted_at' => 'datetime',
         'qty_progress_updated_at' => 'datetime',
         'status_images' => 'array',
+        'factory_drawing_images' => 'array',
         'stock_bali_quantity' => 'integer',
         'stock_factory_quantity' => 'integer',
         'stock_received_quantity' => 'integer',
         'stock_added_quantity' => 'integer',
+        'stock_reserved_quantity' => 'integer',
+        'stock_confirmed_quantity' => 'integer',
+        'factory_shipped_quantity' => 'integer',
+        'customer_shipped_quantity' => 'integer',
     ];
 
     public function getStatusEvidenceImagesAttribute(): array
@@ -66,6 +86,32 @@ class OrderItem extends Model
             ...($this->status_images ?? []),
             $this->status_image,
         ])));
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getFactoryDrawingImagePathsAttribute(): array
+    {
+        return array_values(array_unique(array_filter([
+            ...($this->factory_drawing_images ?? []),
+            $this->factory_drawing_image,
+        ])));
+    }
+
+    public function getCustomerShippingAvailableQuantityAttribute(): int
+    {
+        $acceptedQuantity = (int) $this->quality_good_quantity;
+        if ($acceptedQuantity === 0 && $this->status === 'Ready') {
+            $acceptedQuantity = max(
+                0,
+                (int) $this->qty
+                    - (int) $this->quality_short_quantity
+                    - (int) $this->quality_damaged_quantity,
+            );
+        }
+
+        return max(0, $acceptedQuantity - (int) $this->customer_shipped_quantity);
     }
 
     protected static function booted(): void
@@ -153,21 +199,33 @@ class OrderItem extends Model
         }
 
         $product = Product::query()->lockForUpdate()->findOrFail($this->product_id);
-        if ($product->factory_sale_price === null) {
-            throw ValidationException::withMessages([
-                "items.{$this->id}.status" => 'Harga PF katalog wajib diisi sebelum produk masuk stok.',
-            ]);
-        }
-
         $completedQuantity = min((int) $this->qty, $this->overall_qty_completed);
-        $quantityToAdd = max(0, $completedQuantity - (int) $this->stock_added_quantity);
-        if ($quantityToAdd === 0) {
-            return 0;
-        }
-
         $stockStage = $this->factory_status === 'Produksi'
             ? ProductStock::STAGE_RAW
             : ProductStock::STAGE_FINISHED;
+        $previousStage = $this->stock_stage ?: $stockStage;
+        $previousQuantity = (int) $this->stock_added_quantity;
+        if ($previousQuantity > 0 && $previousStage !== $stockStage) {
+            $previousStock = ProductStock::query()
+                ->where('product_id', $product->id)
+                ->where('business_unit', User::UNIT_FACTORY)
+                ->where('stock_stage', $previousStage)
+                ->lockForUpdate()
+                ->first();
+            if ($previousStock !== null) {
+                $previousStock->update([
+                    'quantity' => max(0, (int) $previousStock->quantity - $previousQuantity),
+                    'updated_by_id' => $user->id,
+                ]);
+            }
+            $previousQuantity = 0;
+        }
+
+        $quantityToAdd = max(0, $completedQuantity - $previousQuantity);
+        if ($quantityToAdd === 0 && $previousStage === $stockStage) {
+            return 0;
+        }
+
         $stock = ProductStock::query()
             ->where('product_id', $product->id)
             ->where('business_unit', User::UNIT_FACTORY)
@@ -188,17 +246,18 @@ class OrderItem extends Model
         }
 
         $this->update([
-            'stock_added_quantity' => (int) $this->stock_added_quantity + $quantityToAdd,
+            'stock_stage' => $stockStage,
+            'stock_added_quantity' => $completedQuantity,
         ]);
         $order->events()->create([
             'order_item_id' => $this->id,
             'type' => 'internal_stock_added',
             'title' => 'Produk stok internal masuk stok PF',
-            'description' => "{$this->product}: {$quantityToAdd} unit ditambahkan ke stok Pilar Factory.",
+            'description' => "{$this->product}: {$completedQuantity} unit tercatat sebagai stok {$stockStage} Pilar Factory.",
             'occurred_at' => now(),
         ]);
 
-        return $quantityToAdd;
+        return $completedQuantity;
     }
 
     public function subcontractor(): BelongsTo
@@ -360,13 +419,19 @@ class OrderItem extends Model
 
         return max(
             0,
-            (int) $this->qty_completed
+            (int) $this->borongan_finished_quantity
                 - (int) $this->quality_good_quantity
                 - (int) $this->quality_damaged_quantity
                 - (int) $this->quality_short_quantity
                 - (int) $this->packed_quantity
+                - (int) $this->factory_shipped_quantity
                 - $reservedQuantity,
         );
+    }
+
+    public function getBoronganFinishingQuantityAvailableAttribute(): int
+    {
+        return max(0, (int) $this->qty_completed - (int) $this->borongan_finished_quantity);
     }
 
     public function getReworkQuantityAvailableAttribute(): int
@@ -406,10 +471,24 @@ class OrderItem extends Model
             max(
                 0,
                 (int) $this->packed_quantity
+                    + (int) $this->factory_shipped_quantity
                     + (int) $this->quality_good_quantity
                     + (int) $this->quality_damaged_quantity
                     + (int) $this->quality_short_quantity,
             ),
+        );
+    }
+
+    public function getPendingFinishingQuantityAttribute(): int
+    {
+        return max(
+            0,
+            $this->overall_qty_completed
+                - (int) $this->quality_good_quantity
+                - (int) $this->quality_damaged_quantity
+                - (int) $this->quality_short_quantity
+                - (int) $this->packed_quantity
+                - (int) $this->factory_shipped_quantity,
         );
     }
 
@@ -429,7 +508,9 @@ class OrderItem extends Model
     public function getQualityInspectionAvailableQuantityAttribute(): int
     {
         return min(
-            max(0, (int) $this->packed_quantity),
+            max(0, $this->source === 'Stock'
+                ? (int) $this->packed_quantity
+                : (int) $this->factory_shipped_quantity),
             max(0, $this->finishing_completed_quantity - $this->quality_inspected_quantity),
         );
     }
@@ -450,6 +531,17 @@ class OrderItem extends Model
         return $this->status === 'Ready'
             ? max((int) $this->qty, $qualityCompletedQuantity)
             : $qualityCompletedQuantity;
+    }
+
+    public function getFactoryShippedCompletedQuantityAttribute(): int
+    {
+        return min(
+            $this->finishing_completed_quantity,
+            (int) $this->factory_shipped_quantity
+                + (int) $this->quality_good_quantity
+                + (int) $this->quality_damaged_quantity
+                + (int) $this->quality_short_quantity,
+        );
     }
 
     public function getProductionQuantityAttribute(): int
@@ -513,7 +605,8 @@ class OrderItem extends Model
                 - (int) $this->quality_good_quantity
                 - (int) $this->quality_damaged_quantity
                 - (int) $this->quality_short_quantity
-                - (int) $this->packed_quantity,
+                - (int) $this->packed_quantity
+                - (int) $this->factory_shipped_quantity,
         );
 
         return max(
@@ -535,11 +628,15 @@ class OrderItem extends Model
         $isProductionRework = (int) $this->quality_damaged_quantity > 0
             && $this->status === 'Produksi'
             && (in_array($this->factory_status, ['None', 'Siap Produksi', 'Produksi'], true) || $isFactoryService);
+        $hasPendingFinishingQuantity = $this->source !== 'Stock'
+            && $this->pending_finishing_quantity > 0;
         $nextStatus = match (true) {
             $isProductionRework => 'Produksi',
             (int) $this->quality_good_quantity + (int) $this->quality_short_quantity >= (int) $this->qty
                 && (int) $this->quality_damaged_quantity === 0
-                && (int) $this->packed_quantity === 0 => 'Ready',
+                && (int) $this->packed_quantity === 0
+                && (int) $this->factory_shipped_quantity === 0 => 'Ready',
+            (int) $this->factory_shipped_quantity > 0 => 'Dalam Perjalanan',
             (int) $this->quality_damaged_quantity > 0 => 'Finishing',
             (int) $this->packed_quantity > 0
                 || (
@@ -547,7 +644,7 @@ class OrderItem extends Model
                         + (int) $this->quality_damaged_quantity
                         + (int) $this->quality_short_quantity > 0
                     && $this->quality_unchecked_quantity > 0
-                ) => 'Dalam Perjalanan',
+                ) => 'Proses Kirim',
             $this->factory_qty_remaining > 0 => 'Produksi',
             (int) $this->qty_completed > 0 => 'Finishing',
             default => $this->status === 'None' ? 'None' : 'Produksi',
@@ -556,8 +653,10 @@ class OrderItem extends Model
             $isFactoryService => 'Service',
             $isProductionRework => $this->factory_status,
             $this->factory_qty_remaining > 0 => 'Produksi',
+            $hasPendingFinishingQuantity => 'Finishing',
             (int) $this->quality_damaged_quantity > 0 => 'Finishing',
-            (int) $this->packed_quantity > 0 => 'Packing',
+            (int) $this->factory_shipped_quantity > 0 => 'Packing',
+            (int) $this->packed_quantity > 0 => 'Proses Kirim',
             (int) $this->quality_good_quantity + (int) $this->quality_short_quantity >= (int) $this->qty => 'Ready',
             (int) $this->qty_completed > 0 => 'Finishing',
             default => $this->factory_status,

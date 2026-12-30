@@ -17,7 +17,7 @@
     @endif
 
     @if(auth()->user()->isOwner())
-        <form action="{{ route('materials.index') }}" method="GET" class="search-form orders-filter-form">
+        <form action="{{ route('materials.index') }}" method="GET" class="search-form orders-filter-form material-unit-filter">
             <select name="business_unit" aria-label="Filter unit">
                 <option value="">Semua Unit</option>
                 @foreach($unitLabels as $unit => $label)

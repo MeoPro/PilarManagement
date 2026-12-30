@@ -3,11 +3,15 @@
 @section('title', 'Ubah Order')
 
 @section('content')
-@php($guestSourceOptions = ['Gmaps', 'Instagram', 'Website', 'Lokal'])
-@php($currentGuestSource = old('guest_source', $order->guest_source ?? ''))
-@php($isCustomGuestSource = $currentGuestSource === '__custom' || ($currentGuestSource !== '' && ! in_array($currentGuestSource, $guestSourceOptions, true)))
-@php($customGuestSource = old('guest_source_custom', $isCustomGuestSource && $currentGuestSource !== '__custom' ? $currentGuestSource : ''))
-@php($productPhotoCount = $order->items->sum(fn ($item) => count($item->status_evidence_images)))
+@php
+    $guestSourceOptions = ['Gmaps', 'Instagram', 'Website', 'Lokal'];
+    $currentGuestSource = old('guest_source', $order->guest_source ?? '');
+    $isCustomGuestSource = $currentGuestSource === '__custom' || ($currentGuestSource !== '' && ! in_array($currentGuestSource, $guestSourceOptions, true));
+    $customGuestSource = old('guest_source_custom', $isCustomGuestSource && $currentGuestSource !== '__custom' ? $currentGuestSource : '');
+    $productPhotoCount = $order->items
+        ->filter(fn ($item) => $item->source !== 'Stock')
+        ->sum(fn ($item) => count($item->status_evidence_images));
+@endphp
 
 <div class="container order-edit-page">
 
@@ -58,6 +62,7 @@
         enctype="multipart/form-data"
         data-ajax-validation
         data-validation-errors="order-form-errors"
+        data-order-paid-percentage="{{ $order->paid_percentage }}"
     >
 
         @csrf
@@ -236,7 +241,7 @@
                     </details>
                     @if($order->pending_deadline)
                         <small>
-                            Pengajuan sebelumnya: {{ $order->pending_deadline->format('d M Y') }}.
+                            Pengajuan sebelumnya: {{ $order->pending_deadline->format('M j Y') }}.
                             Pengajuan baru akan memperbarui pengajuan tersebut.
                         </small>
                     @endif
@@ -303,12 +308,11 @@
 
                         <th>Produk</th>
                         <th>Kategori</th>
-                        <th>Ukuran (P x L x T)</th>
-                        <th>Qty</th>
-                        <th>Harga</th>
-                        <th>Warna</th>
+                        <th>Ukuran / Warna</th>
+                        <th>Harga / Qty</th>
                         <th>Sumber</th>
                         <th>Status</th>
+                        <th>Gambar</th>
                         <th>Aksi</th>
 
                     </tr>
@@ -318,11 +322,13 @@
 
                 <tbody id="product-container">
 
-                @foreach($order->items as $index => $item)
+                @foreach ($order->items as $index => $item)
 
-                    @php($itemIsLocked = in_array($item->status, ['Produksi', 'Proses Kirim', 'Distribusi', 'Finishing', 'Dalam Perjalanan', 'Packing', 'Ready'], true)
+                    @php
+                        $itemIsLocked = in_array($item->status, ['Produksi', 'Proses Kirim', 'Distribusi', 'Finishing', 'Dalam Perjalanan', 'Packing', 'Ready'], true)
                         || in_array($item->factory_status, ['Produksi', 'Proses Kirim', 'Distribusi', 'Finishing', 'Packing', 'Ready'], true)
-                        || (int) $item->qty_completed > 0)
+                        || (int) $item->qty_completed > 0;
+                    @endphp
                     <tr>
 
                         <input
@@ -332,36 +338,30 @@
                         >
 
 
-                        <td>
+                        <td data-label="Produk">
 
                             <div class="order-product-identity">
                             @if($itemIsLocked)
-                                <span class="order-product-sku">{{ $item->sku ?: 'SKU —' }}</span>
                                 <span class="order-product-locked-name">
-                                    <span class="order-product-inline-images" aria-label="Foto produk dan gambar kerja">
-                                        @foreach(array_filter([$item->image ?? $item->catalogProduct?->image, $item->factory_drawing_image ?? $item->catalogProduct?->factory_mockup]) as $imageIndex => $imagePath)
-                                            <img src="{{ asset('storage/'.$imagePath) }}" alt="{{ $imageIndex === 0 ? 'Foto produk' : 'Gambar kerja' }} {{ $item->product }}" loading="lazy">
+                                    <span class="order-product-inline-images" aria-label="Foto produk">
+                                        @foreach(array_filter([$item->image ?? $item->catalogProduct?->image]) as $imagePath)
+                                            <img src="{{ asset('storage/'.$imagePath) }}" alt="Foto produk {{ $item->product }}" loading="lazy">
                                         @endforeach
                                     </span>
                                     {{ $item->product }}
+                                </span>
+                                <span class="order-form-subfield">
+                                    <span>SKU</span>
+                                    <span class="order-product-sku">{{ $item->sku ?: '—' }}</span>
                                 </span>
                                 <input type="hidden" name="items[{{ $index }}][product]" value="{{ $item->product }}">
                                 <input type="hidden" name="items[{{ $index }}][product_id]" value="{{ $item->product_id }}">
                                 <input type="hidden" name="items[{{ $index }}][sku]" value="{{ $item->sku }}">
                             @else
-                            <input
-                                type="text"
-                                class="order-product-sku-input"
-                                name="items[{{ $index }}][sku]"
-                                value="{{ old("items.$index.sku", $item->sku) }}"
-                                maxlength="100"
-                                aria-label="SKU produk (opsional)"
-                                placeholder="SKU"
-                            >
                             <div class="product-selector">
-                                <span class="order-product-inline-images" data-order-product-images @if(blank($item->image ?? $item->catalogProduct?->image) && blank($item->factory_drawing_image ?? $item->catalogProduct?->factory_mockup)) hidden @endif aria-label="Foto produk dan gambar kerja">
-                                    @foreach(array_filter([$item->image ?? $item->catalogProduct?->image, $item->factory_drawing_image ?? $item->catalogProduct?->factory_mockup]) as $imageIndex => $imagePath)
-                                        <img src="{{ asset('storage/'.$imagePath) }}" alt="{{ $imageIndex === 0 ? 'Foto produk' : 'Gambar kerja' }} {{ $item->product }}" loading="lazy">
+                                <span class="order-product-inline-images" data-order-product-images @if(blank($item->image ?? $item->catalogProduct?->image)) hidden @endif aria-label="Foto produk">
+                                    @foreach(array_filter([$item->image ?? $item->catalogProduct?->image]) as $imagePath)
+                                        <img src="{{ asset('storage/'.$imagePath) }}" alt="Foto produk {{ $item->product }}" loading="lazy">
                                     @endforeach
                                 </span>
                                 <input
@@ -373,7 +373,7 @@
                                     aria-autocomplete="list"
                                     aria-expanded="false"
                                     aria-controls="product-suggestions-{{ $index }}"
-                                    placeholder="Ketik nama produk"
+                                    placeholder="Nama produk"
                                     oninput="handleProductInput(this)"
                                     onfocus="showProductSuggestions(this)"
                                     onkeydown="handleProductSuggestionKeydown(event, this)"
@@ -394,25 +394,24 @@
                                     hidden
                                 ></div>
                             </div>
+                            <label class="order-form-subfield">
+                                <span>SKU</span>
+                                <input
+                                    type="text"
+                                    class="order-product-sku-input"
+                                    name="items[{{ $index }}][sku]"
+                                    value="{{ old("items.$index.sku", $item->sku) }}"
+                                    maxlength="100"
+                                    aria-label="SKU produk (opsional)"
+                                    placeholder="SKU"
+                                >
+                            </label>
                             @endif
-                            </div>
-                            <div
-                                class="order-mockup-gallery"
-                                data-catalog-mockup-preview
-                                @if(! $item->catalogProduct?->mockupPaths()) hidden @endif
-                            >
-                                @foreach($item->catalogProduct?->mockupPaths() ?? [] as $mockupPath)
-                                    <img
-                                        class="product-catalog-photo"
-                                        src="{{ asset('storage/'.$mockupPath) }}"
-                                        alt="Mockup {{ $item->product }}"
-                                    >
-                                @endforeach
                             </div>
                         </td>
 
 
-                        <td>
+                        <td data-label="Kategori">
 
                             @if($itemIsLocked)
                                 {{ $item->category?->name ?? '-' }}
@@ -425,7 +424,7 @@
                                     class="category-search"
                                     list="category-options"
                                     autocomplete="off"
-                                    placeholder="Ketik kategori"
+                                    placeholder="Kategori"
                                     value="{{ $item->category?->name }}"
                                     oninput="updateCategoryId(this)"
                                 >
@@ -438,123 +437,126 @@
 
 
                                 @if(auth()->user()->canAccessMenu('categories'))
-                                    @if(auth()->user()->canAccessMenu('categories'))
-                                        <button
-                                            type="button"
-                                            class="btn btn-success"
-                                            onclick="openCategoryModal(this)"
+                                    <button
+                                        type="button"
+                                        class="btn btn-success icon-button order-category-add-button"
+                                        aria-label="Tambah kategori"
+                                        title="Tambah kategori"
+                                        onclick="openCategoryModal(this)"
+                                    >
+                                        <x-layout.icon name="plus" />
+                                    </button>
+                                @endif
+
+                            </div>
+                            @endif
+
+                        </td>
+
+
+                        <td data-label="Ukuran / Warna">
+                            <div class="order-form-field-stack">
+                                <div class="order-form-subfield">
+                                    @if($itemIsLocked)
+                                        {{ $item->dimensions ?? '—' }}
+                                        <input type="hidden" name="items[{{ $index }}][dimensions]" value="{{ $item->dimensions }}">
+                                    @else
+                                        <input
+                                            type="text"
+                                            name="items[{{ $index }}][dimensions]"
+                                            value="{{ old("items.$index.dimensions", $item->dimensions) }}"
+                                            data-furniture-dimensions
+                                            aria-label="Ukuran produk"
+                                            placeholder="Contoh: 10 10 10"
+                                            maxlength="100"
+                                            required
                                         >
-                                            +
-                                        </button>
                                     @endif
-                                @endif
-
+                                </div>
+                                <div class="order-form-subfield">
+                                    <span>Warna</span>
+                                    @if($itemIsLocked)
+                                        {{ $item->color ?? '-' }}
+                                        <input type="hidden" name="items[{{ $index }}][color]" value="{{ $item->color }}">
+                                    @else
+                                        <div class="category-wrapper">
+                                            <input
+                                                type="text"
+                                                name="items[{{ $index }}][color]"
+                                                class="color-search"
+                                                list="color-options"
+                                                autocomplete="off"
+                                                aria-label="Warna produk"
+                                                placeholder="Warna"
+                                                value="{{ $item->color }}"
+                                                oninput="updateCatalogProductForColor(this)"
+                                            >
+                                            <button
+                                                type="button"
+                                                class="btn btn-success"
+                                                onclick="openColorModal(this)"
+                                                aria-label="Tambah warna"
+                                                title="Tambah warna"
+                                            >
+                                                +
+                                            </button>
+                                        </div>
+                                    @endif
+                                </div>
                             </div>
-                            @endif
-
                         </td>
 
-
-                        <td>
-                            @if($itemIsLocked)
-                                {{ $item->dimensions ?? '—' }}
-                                <input type="hidden" name="items[{{ $index }}][dimensions]" value="{{ $item->dimensions }}">
-                            @else
-                                <input
-                                    type="text"
-                                    name="items[{{ $index }}][dimensions]"
-                                    value="{{ old("items.$index.dimensions", $item->dimensions) }}"
-                                    data-furniture-dimensions
-                                    placeholder="Contoh: 10 10 10"
-                                    maxlength="100"
-                                    required
-                                >
-                            @endif
-                        </td>
-
-
-                        <td>
-
-                            @if($itemIsLocked)
-                                {{ $item->qty }}
-                                <input type="hidden" name="items[{{ $index }}][qty]" value="{{ $item->qty }}">
-                                @if($salesWorkflow && ($item->factory_handover_at !== null
-                                    || (int) $item->quality_good_quantity > 0
-                                    || (int) $item->quality_damaged_quantity > 0
-                                    || (int) $item->quality_short_quantity > 0))
-                                    <small class="order-edit-receipt-progress">
-                                        Sudah diterima bagus: {{ (int) $item->quality_good_quantity }} unit<br>
-                                        Belum diterima bagus: {{ max(0, (int) $item->qty - (int) $item->quality_good_quantity) }} unit
-                                    </small>
-                                @endif
-                            @else
-                            <input
-                                type="number"
-                                name="items[{{ $index }}][qty]"
-                                value="{{ $item->qty }}"
-                                min="1"
-                                required
-                                oninput="calculateTotal()"
-                            >
-                            @endif
-
-                        </td>
-
-
-                        <td>
-
-                            @if($itemIsLocked)
-                                Rp {{ number_format((float) $item->price, 0, ',', '.') }}
-                                <input type="hidden" name="items[{{ $index }}][price]" value="{{ $item->price }}">
-                            @else
-                            <input
-                                type="text"
-                                inputmode="decimal"
-                                class="price-input"
-                                name="items[{{ $index }}][price]"
-                                value="{{ $item->price }}"
-                                required
-                                oninput="formatPriceInput(this); calculateTotal()"
-                            >
-                            @endif
-
-                        </td>
-
-
-                        <td>
-
-                            @if($itemIsLocked)
-                                {{ $item->color ?? '-' }}
-                                <input type="hidden" name="items[{{ $index }}][color]" value="{{ $item->color }}">
-                            @else
-                            <div class="category-wrapper">
-
-                                <input
-                                    type="text"
-                                    name="items[{{ $index }}][color]"
-                                    class="color-search"
-                                    list="color-options"
-                                    autocomplete="off"
-                                    placeholder="Cari warna"
-                                    value="{{ $item->color }}"
-                                    oninput="updateCatalogProductForColor(this)"
-                                >
-
-                                <button
-                                    type="button"
-                                    class="btn btn-success"
-                                    onclick="openColorModal(this)"
-                                >
-                                    +
-                                </button>
-
+                        <td data-label="Harga / Qty">
+                            <div class="order-form-field-stack">
+                                <div class="order-form-subfield">
+                                    @if($itemIsLocked)
+                                        Rp {{ number_format((float) $item->price, 0, ',', '.') }}
+                                        <input type="hidden" name="items[{{ $index }}][price]" value="{{ $item->price }}">
+                                    @else
+                                        <input
+                                            type="text"
+                                            inputmode="decimal"
+                                            class="price-input"
+                                            name="items[{{ $index }}][price]"
+                                            value="{{ $item->price }}"
+                                            aria-label="Harga produk"
+                                            required
+                                            data-clear-zero-on-focus
+                                            oninput="formatPriceInput(this); calculateTotal()"
+                                        >
+                                    @endif
+                                </div>
+                                <div class="order-form-subfield">
+                                    <span>Qty</span>
+                                    @if($itemIsLocked)
+                                        {{ $item->qty }}
+                                        <input type="hidden" name="items[{{ $index }}][qty]" value="{{ $item->qty }}">
+                                        @if($salesWorkflow && ($item->factory_handover_at !== null
+                                            || (int) $item->quality_good_quantity > 0
+                                            || (int) $item->quality_damaged_quantity > 0
+                                            || (int) $item->quality_short_quantity > 0))
+                                            <small class="order-edit-receipt-progress">
+                                                Sudah diterima bagus: {{ (int) $item->quality_good_quantity }} unit<br>
+                                                Belum diterima bagus: {{ max(0, (int) $item->qty - (int) $item->quality_good_quantity) }} unit
+                                            </small>
+                                        @endif
+                                    @else
+                                        <input
+                                            type="number"
+                                            name="items[{{ $index }}][qty]"
+                                            value="{{ $item->qty }}"
+                                            min="1"
+                                            aria-label="Jumlah produk"
+                                            required
+                                            oninput="calculateTotal()"
+                                        >
+                                    @endif
+                                </div>
                             </div>
-                            @endif
-
                         </td>
 
 
-                        <td>
+                        <td data-label="Sumber">
 
                             @if($itemIsLocked)
                                 {{ $item->source }}
@@ -571,12 +573,11 @@
                         </td>
 
 
-                        <td>
+                        <td data-label="Status">
 
                             @if($itemIsLocked)
                                 {{ $item->status }}
                                 <input type="hidden" name="items[{{ $index }}][status]" value="{{ $item->status }}">
-                                <small>Mockup terkunci setelah Produksi</small>
                             @else
                             <select
                                 name="items[{{ $index }}][status]"
@@ -610,25 +611,74 @@
                                     <span class="form-error">{{ $message }}</span>
                                 @enderror
                             @endif
-                            <label class="order-edit-status-upload" for="status-image-{{ $item->id }}">
-                                <span>Mockup produk (maksimal 10 foto)</span>
-                                <input
-                                    id="status-image-{{ $item->id }}"
-                                    type="file"
-                                    name="items[{{ $index }}][status_images][]"
-                                    accept="image/jpeg,image/png,image/webp"
-                                    multiple
-                                    data-status-photo-input
-                                >
-                            </label>
-                            @error("items.$index.status_images")
-                                <span class="form-error">{{ $message }}</span>
-                            @enderror
                             @endif
 
                         </td>
 
-                        <td>
+                        <td class="order-form-image-cell" data-label="Gambar">
+                            @php
+                                $catalogMockupPaths = $item->catalogProduct?->mockupPaths() ?? [];
+                                $factoryMockupPath = $item->factory_drawing_image ?? $item->catalogProduct?->factory_mockup;
+                            @endphp
+                            <div
+                                class="order-mockup-gallery"
+                                data-catalog-mockup-preview
+                                @if($catalogMockupPaths === [] && blank($factoryMockupPath)) hidden @endif
+                            >
+                                @foreach($catalogMockupPaths as $mockupIndex => $mockupPath)
+                                    <img
+                                        class="product-catalog-photo"
+                                        src="{{ asset('storage/'.$mockupPath) }}"
+                                        alt="Gambar 1 · Mockup PB {{ $item->product }}"
+                                        @if($mockupIndex > 0) data-additional-catalog-mockup hidden @endif
+                                    >
+                                @endforeach
+                                @if(filled($factoryMockupPath))
+                                    <img
+                                        class="product-catalog-photo"
+                                        src="{{ asset('storage/'.$factoryMockupPath) }}"
+                                        alt="Gambar 2 · Mockup PF {{ $item->product }}"
+                                        loading="lazy"
+                                    >
+                                @endif
+                                @if(count($catalogMockupPaths) > 1)
+                                    <button
+                                        type="button"
+                                        class="btn order-mockup-gallery-toggle"
+                                        data-catalog-mockup-toggle
+                                        aria-expanded="false"
+                                    >Gambar lain</button>
+                                @endif
+                            </div>
+                            <div class="order-status-photo-preview" data-status-photo-preview hidden></div>
+                            @if($itemIsLocked)
+                                <small class="order-form-image-hint">Mockup terkunci setelah Produksi</small>
+                            @else
+                                <div class="order-edit-status-upload">
+                                    <label class="order-file-picker">
+                                        <span>Choose File</span>
+                                        <input
+                                            id="status-image-{{ $item->id }}"
+                                            type="file"
+                                            name="items[{{ $index }}][status_images][]"
+                                            accept="image/jpeg,image/png,image/webp"
+                                            aria-label="Choose File"
+                                            multiple
+                                            data-status-photo-input
+                                        >
+                                    </label>
+                                    <span>Maks. 10 Foto</span>
+                                    <span class="order-dp-minimum-warning" data-order-dp-warning hidden>
+                                        DP minimal 10% untuk mulai produksi.
+                                    </span>
+                                </div>
+                                @error("items.$index.status_images")
+                                    <span class="form-error">{{ $message }}</span>
+                                @enderror
+                            @endif
+                        </td>
+
+                        <td data-label="Aksi">
 
                             @if($itemIsLocked)
                                 <span class="muted">Terkunci</span>
@@ -683,20 +733,33 @@
             <span class="order-edit-secondary-meta">{{ $order->items->count() }} produk</span>
         </summary>
         <div class="order-edit-secondary-content">
+        @if($order->items->contains(fn ($item) => $item->cancellationRequests->contains(fn ($cancellation) => $cancellation->decision === 'pending')))
+            <div class="cancellation-alert cancellation-alert-compact" role="alert">
+                <span class="cancellation-alert-icon" aria-hidden="true">!</span>
+                <div>
+                    <strong>Tahan perubahan produk</strong>
+                    <p>Jangan lanjutkan produksi atau mengubah jumlah produk sampai PF memutuskan permintaan cancel.</p>
+                </div>
+            </div>
+        @endif
         @foreach($order->items as $item)
-            @php($pendingCancellationQuantity = $item->cancellationRequests->where('decision', 'pending')->sum('quantity'))
+            @php
+                $pendingCancellationQuantity = $item->cancellationRequests->where('decision', 'pending')->sum('quantity');
+            @endphp
             <div class="order-item-cancellation-management-row">
                 <strong>{{ $item->product }}</strong>
                 @foreach($item->cancellationRequests as $cancellation)
-                    @php($cancellationLabels = [
+                    @php
+                        $cancellationLabels = [
                         'pending' => 'Menunggu keputusan PF',
                         'approved' => 'Disetujui tanpa stok',
                         'stock' => 'Dialihkan ke stok PF',
                         'rejected' => 'Ditolak PF',
                         'ready_stock' => 'Dibatalkan dan masuk stok',
                         'ready_cancelled' => 'Dibatalkan tanpa stok',
-                    ])
-                    <small>
+                        ];
+                    @endphp
+                    <small class="cancellation-history-line">
                         Pembatalan {{ $cancellation->quantity }} unit · {{ $cancellationLabels[$cancellation->decision] ?? $cancellation->decision }}
                         @if($cancellation->stock_stage)
                             · {{ $cancellation->stock_stage === 'raw' ? 'Stok mentah' : 'Stok finishing' }}
@@ -723,17 +786,9 @@
                             value="1"
                             required
                         >
-                        @if($item->status === 'Ready')
-                            <label for="cancel-stock-unit-{{ $item->id }}">Simpan sebagai stok</label>
-                            <select id="cancel-stock-unit-{{ $item->id }}" name="stock_business_unit" required>
-                                <option value="none">Tidak masuk stok</option>
-                                <option value="bali">Stok Bali</option>
-                                <option value="factory">Stok Factory</option>
-                            </select>
-                        @else
-                            <small>PF akan menyetujui, mengalihkan ke stok, atau menolak permintaan ini.</small>
-                        @endif
-                        <button type="submit" class="btn">Kirim permintaan</button>
+                        <label for="cancel-reason-{{ $item->id }}">Alasan</label>
+                        <input id="cancel-reason-{{ $item->id }}" name="reason" maxlength="1000" placeholder="Tulis alasan singkat">
+                        <button type="submit" class="btn btn-primary">Ajukan cancel</button>
                     </form>
                 @endif
             </div>
@@ -741,36 +796,78 @@
         </div>
     </details>
 
-    @if($productPhotoCount > 0)
-        <details class="card order-edit-secondary order-item-cancellation-management">
+    @if($order->items->contains(fn ($item) => $item->source !== 'Stock'))
+        <details
+            class="card order-edit-secondary order-item-cancellation-management"
+            @if(session('success') || $errors->has('pb_images')) open @endif
+        >
             <summary class="order-edit-secondary-summary">
-                <span>Kelola foto produk</span>
-                <span class="order-edit-secondary-meta">{{ $productPhotoCount }} foto</span>
+                <span>Kelola foto PB</span>
+                <span class="order-edit-secondary-meta">{{ $productPhotoCount }} foto tersimpan</span>
             </summary>
             <div class="order-edit-secondary-content">
-                <p class="muted">Pratinjau foto produk dan gambar kerja tampil saat kelola order. Foto bukti PB dapat dihapus di bagian ini.</p>
+                <p class="muted">Foto PB tersimpan ditampilkan di sini. Hapus foto yang ingin diganti, lalu unggah foto baru.</p>
                 @foreach($order->items as $item)
-                    @if($item->status_evidence_images !== [])
-                        <div class="order-item-cancellation-management-row">
+                    @if($item->source !== 'Stock')
+                        <div class="order-item-cancellation-management-row" data-photo-management-row>
                             <strong>{{ $item->product }}</strong>
                             <div class="order-edit-photo-actions">
-                                @foreach(array_keys($item->status_evidence_images) as $imageIndex)
-                                    <span>Foto PB {{ $imageIndex + 1 }}</span>
-                                    @if($order->status !== 'Cancel')
-                                        <form
-                                            action="{{ route('order-products.images.destroy', [$item, 'pb', $imageIndex]) }}"
-                                            method="POST"
-                                            onsubmit="return confirm('Hapus foto PB dari order ini dan katalog produk?')"
-                                        >
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="icon-button delete-button" aria-label="Hapus foto PB {{ $imageIndex + 1 }} {{ $item->product }}" title="Hapus foto PB">
-                                                <x-layout.icon name="trash" />
-                                            </button>
-                                        </form>
-                                    @endif
-                                @endforeach
+                                @forelse($item->status_evidence_images as $imageIndex => $imagePath)
+                                    <div class="order-edit-pb-photo">
+                                        <button type="button" class="order-mockup-image-button" data-open-order-image onclick="openOrderImagePopup(this)" aria-label="Buka foto PB {{ $imageIndex + 1 }} {{ $item->product }}">
+                                            <img
+                                                class="product-catalog-photo"
+                                                src="{{ asset('storage/'.$imagePath) }}"
+                                                alt="Foto PB {{ $imageIndex + 1 }} {{ $item->product }}"
+                                                loading="lazy"
+                                            >
+                                        </button>
+                                        <span>Foto PB {{ $imageIndex + 1 }}</span>
+                                        @if($order->status !== 'Cancel')
+                                            <form
+                                                action="{{ route('order-products.images.destroy', [$item, 'pb', $imageIndex]) }}"
+                                                method="POST"
+                                                onsubmit="return confirm('Hapus foto PB dari order ini dan katalog produk?')"
+                                            >
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit" class="icon-button delete-button" aria-label="Hapus foto PB {{ $imageIndex + 1 }} {{ $item->product }}" title="Hapus foto PB">
+                                                    <x-layout.icon name="trash" />
+                                                </button>
+                                            </form>
+                                        @endif
+                                    </div>
+                                @empty
+                                    <span class="muted">Belum ada foto PB.</span>
+                                @endforelse
                             </div>
+                            @if($order->status !== 'Cancel')
+                                <form
+                                    action="{{ route('order-products.pb-images.update', $item) }}"
+                                    method="POST"
+                                    enctype="multipart/form-data"
+                                    class="compact-form order-pb-image-upload"
+                                >
+                                    @csrf
+                                    @method('PATCH')
+                                    <div class="order-edit-status-upload order-pb-image-picker">
+                                        <label class="order-file-picker">
+                                            <span>Choose File</span>
+                                            <input
+                                                type="file"
+                                                name="pb_images[]"
+                                                accept="image/jpeg,image/png,image/webp"
+                                                multiple
+                                                aria-label="Tambah foto PB {{ $item->product }}"
+                                                data-status-photo-input
+                                            >
+                                        </label>
+                                        <span>Foto baru ditambahkan · Maks. 10 foto total</span>
+                                    </div>
+                                    <div class="order-status-photo-preview" data-status-photo-preview hidden></div>
+                                    <button type="submit" class="btn">Tambah foto PB</button>
+                                </form>
+                            @endif
                         </div>
                     @endif
                 @endforeach
@@ -1020,52 +1117,53 @@
 
         row.innerHTML = `
 
-            <td>
-                <div class="product-selector">
-                    <span class="order-product-inline-images" data-order-product-images hidden aria-label="Foto produk dan gambar kerja"></span>
-                    <input
-                        type="text"
-                        name="items[${productIndex}][product]"
-                        autocomplete="off"
-                        role="combobox"
-                        aria-autocomplete="list"
-                        aria-expanded="false"
-                        aria-controls="product-suggestions-${productIndex}"
-                        placeholder="Ketik nama produk"
-                        oninput="handleProductInput(this)"
-                        onfocus="showProductSuggestions(this)"
-                        onkeydown="handleProductSuggestionKeydown(event, this)"
-                        onblur="closeProductSuggestions(this)"
-                        required
-                    >
-                    <input
-                        type="hidden"
-                        name="items[${productIndex}][product_id]"
-                        class="catalog-product-id"
-                    >
-                    <div
-                        id="product-suggestions-${productIndex}"
-                        class="product-suggestions"
-                        role="listbox"
-                        hidden
-                    ></div>
-                </div>
-                <input
-                    type="text"
-                    name="items[${productIndex}][sku]"
-                    maxlength="100"
-                    aria-label="SKU produk (opsional)"
-                    placeholder="SKU (opsional)"
-                >
-                <div
-                    class="order-mockup-gallery"
-                    data-catalog-mockup-preview
-                    hidden
-                ></div>
+            <td data-label="Produk">
 
+                <div class="order-product-identity">
+                    <div class="product-selector">
+                        <span class="order-product-inline-images" data-order-product-images hidden aria-label="Foto produk"></span>
+                        <input
+                            type="text"
+                            name="items[${productIndex}][product]"
+                            autocomplete="off"
+                            role="combobox"
+                            aria-autocomplete="list"
+                            aria-expanded="false"
+                            aria-controls="product-suggestions-${productIndex}"
+                            placeholder="Nama produk"
+                            oninput="handleProductInput(this)"
+                            onfocus="showProductSuggestions(this)"
+                            onkeydown="handleProductSuggestionKeydown(event, this)"
+                            onblur="closeProductSuggestions(this)"
+                            required
+                        >
+                        <input
+                            type="hidden"
+                            name="items[${productIndex}][product_id]"
+                            class="catalog-product-id"
+                        >
+                        <div
+                            id="product-suggestions-${productIndex}"
+                            class="product-suggestions"
+                            role="listbox"
+                            hidden
+                        ></div>
+                    </div>
+                    <label class="order-form-subfield">
+                        <span>SKU</span>
+                        <input
+                            type="text"
+                            class="order-product-sku-input"
+                            name="items[${productIndex}][sku]"
+                            maxlength="100"
+                            aria-label="SKU produk (opsional)"
+                            placeholder="SKU"
+                        >
+                    </label>
+                </div>
             </td>
 
-            <td>
+            <td data-label="Kategori">
 
                 <div class="category-wrapper">
 
@@ -1074,7 +1172,7 @@
                         class="category-search"
                         list="category-options"
                         autocomplete="off"
-                        placeholder="Ketik kategori"
+                        placeholder="Kategori"
                         oninput="updateCategoryId(this)"
                     >
 
@@ -1085,74 +1183,90 @@
 
                     <button
                         type="button"
-                        class="btn btn-success"
+                        class="btn btn-success icon-button order-category-add-button"
+                        aria-label="Tambah kategori"
+                        title="Tambah kategori"
                         onclick="openCategoryModal(this)"
                     >
-                        +
+                        <x-layout.icon name="plus" />
                     </button>
 
                 </div>
 
             </td>
 
-            <td>
-                <input
-                    type="text"
-                    name="items[${productIndex}][dimensions]"
-                    data-furniture-dimensions
-                    placeholder="Contoh: 10 10 10"
-                    maxlength="100"
-                    required
-                >
-            </td>
-
-            <td>
-
-                <input
-                    type="number"
-                    name="items[${productIndex}][qty]"
-                    value="1"
-                    min="1"
-                    required
-                    oninput="refreshStockSources(); calculateTotal()"
-                >
-            </td>
-
-            <td>
-                <input
-                    type="text"
-                    inputmode="decimal"
-                    class="price-input"
-                    name="items[${productIndex}][price]"
-                    value="0"
-                    required
-                    data-money-input
-                    oninput="formatPriceInput(this); calculateTotal()"
-                >
-            </td>
-
-            <td>
-                <div class="category-wrapper">
-                    <input
-                        type="text"
-                        name="items[${productIndex}][color]"
-                        class="color-search"
-                        list="color-options"
-                        autocomplete="off"
-                        placeholder="Cari warna"
-                        oninput="updateCatalogProductForColor(this)"
-                    >
-                    <button
-                        type="button"
-                        class="btn btn-success"
-                        onclick="openColorModal(this)"
-                    >
-                        +
-                    </button>
+            <td data-label="Ukuran / Warna">
+                <div class="order-form-field-stack">
+                    <label class="order-form-subfield">
+                        <input
+                            type="text"
+                            name="items[${productIndex}][dimensions]"
+                            data-furniture-dimensions
+                            aria-label="Ukuran produk"
+                            placeholder="Contoh: 10 10 10"
+                            maxlength="100"
+                            required
+                        >
+                    </label>
+                    <div class="order-form-subfield">
+                        <span>Warna</span>
+                        <div class="category-wrapper">
+                            <input
+                                type="text"
+                                name="items[${productIndex}][color]"
+                                class="color-search"
+                                list="color-options"
+                                autocomplete="off"
+                                aria-label="Warna produk"
+                                placeholder="Warna"
+                                oninput="updateCatalogProductForColor(this)"
+                            >
+                            <button
+                                type="button"
+                                class="btn btn-success"
+                                onclick="openColorModal(this)"
+                                aria-label="Tambah warna"
+                                title="Tambah warna"
+                            >
+                                +
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </td>
 
-            <td>
+            <td data-label="Harga / Qty">
+                <div class="order-form-field-stack">
+                    <label class="order-form-subfield">
+                        <input
+                            type="text"
+                            inputmode="decimal"
+                            class="price-input"
+                            name="items[${productIndex}][price]"
+                            value="0"
+                            aria-label="Harga produk"
+                            required
+                            data-money-input
+                            data-clear-zero-on-focus
+                            oninput="formatPriceInput(this); calculateTotal()"
+                        >
+                    </label>
+                    <label class="order-form-subfield">
+                        <span>Qty</span>
+                        <input
+                            type="number"
+                            name="items[${productIndex}][qty]"
+                            value="1"
+                            min="1"
+                            aria-label="Jumlah produk"
+                            required
+                            oninput="refreshStockSources(); calculateTotal()"
+                        >
+                    </label>
+                </div>
+            </td>
+
+            <td data-label="Sumber">
 
                 <select
                     name="items[${productIndex}][source]"
@@ -1176,13 +1290,35 @@
 
             </td>
 
-            <td>
+            <td data-label="Status">
                 New
                 <input type="hidden" name="items[${productIndex}][status]" value="None">
-                <small class="order-edit-status-upload-hint">Unggah mockup setelah produk disimpan</small>
             </td>
 
-            <td>
+            <td class="order-form-image-cell" data-label="Gambar">
+                <div
+                    class="order-mockup-gallery"
+                    data-catalog-mockup-preview
+                    hidden
+                ></div>
+                <div class="order-status-photo-preview" data-status-photo-preview hidden></div>
+                <div class="order-edit-status-upload">
+                    <label class="order-file-picker">
+                        <span>Choose File</span>
+                        <input
+                            type="file"
+                            name="items[${productIndex}][status_images][]"
+                            accept="image/jpeg,image/png,image/webp"
+                            aria-label="Choose File"
+                            multiple
+                            data-status-photo-input
+                        >
+                    </label>
+                    <span>Maks. 10 Foto</span>
+                </div>
+            </td>
+
+            <td data-label="Aksi">
 
                 <button
                     type="button"
@@ -1437,18 +1573,15 @@
         const productImages = row.querySelector('[data-order-product-images]');
         if (productImages) {
             productImages.replaceChildren();
-            (product?.image_urls ?? []).forEach((imageUrl, imageIndex) => {
-                if (!imageUrl) {
-                    return;
-                }
-
+            const productImageUrl = product?.image_urls?.[0];
+            if (productImageUrl) {
                 const image = document.createElement('img');
-                image.src = imageUrl;
-                image.alt = `${imageIndex === 0 ? 'Foto produk' : 'Gambar kerja'} ${product.name}`;
+                image.src = productImageUrl;
+                image.alt = `Foto produk ${product.name}`;
                 image.loading = 'lazy';
                 productImages.appendChild(image);
-            });
-            productImages.hidden = !(product?.image_urls ?? []).some(Boolean);
+            }
+            productImages.hidden = !productImageUrl;
         }
 
         const preview = row.querySelector('[data-catalog-mockup-preview]');
@@ -1458,16 +1591,57 @@
 
         preview.replaceChildren();
 
-        (product?.mockup_urls ?? []).forEach(mockupUrl => {
+        const mockupUrls = (product?.mockup_urls ?? []).filter(Boolean);
+        mockupUrls.forEach((mockupUrl, imageIndex) => {
             const image = document.createElement('img');
             image.className = 'product-catalog-photo';
             image.src = mockupUrl;
-            image.alt = `Mockup ${product.name}`;
+            image.alt = `Gambar 1 · Mockup PB ${product.name}`;
             preview.appendChild(image);
+
+            if (imageIndex > 0) {
+                image.dataset.additionalCatalogMockup = '';
+                image.hidden = true;
+            }
         });
 
-        preview.hidden = (product?.mockup_urls ?? []).length === 0;
+        const factoryMockupUrl = product?.image_urls?.[1];
+        if (factoryMockupUrl) {
+            const factoryMockup = document.createElement('img');
+            factoryMockup.className = 'product-catalog-photo';
+            factoryMockup.src = factoryMockupUrl;
+            factoryMockup.alt = `Gambar 2 · Mockup PF ${product.name}`;
+            factoryMockup.loading = 'lazy';
+            preview.appendChild(factoryMockup);
+        }
+
+        if (mockupUrls.length > 1) {
+            const toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'btn order-mockup-gallery-toggle';
+            toggle.dataset.catalogMockupToggle = '';
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.textContent = 'Gambar lain';
+            preview.appendChild(toggle);
+        }
+
+        preview.hidden = mockupUrls.length === 0 && !factoryMockupUrl;
     }
+
+    document.addEventListener('click', (event) => {
+        const toggle = event.target.closest('[data-catalog-mockup-toggle]');
+        if (!toggle) {
+            return;
+        }
+
+        const preview = toggle.closest('[data-catalog-mockup-preview]');
+        const isExpanded = toggle.getAttribute('aria-expanded') !== 'true';
+        preview.querySelectorAll('[data-additional-catalog-mockup]').forEach(image => {
+            image.hidden = !isExpanded;
+        });
+        toggle.setAttribute('aria-expanded', String(isExpanded));
+        toggle.textContent = isExpanded ? 'Sembunyikan' : 'Gambar lain';
+    });
 
     function updateStockSource(row, applyDefault = false)
     {
@@ -1476,20 +1650,23 @@
         }
 
         const sourceInput = row.querySelector('[name$="[source]"]');
+        const stockOption = sourceInput?.querySelector('option[value="Stock"]');
+        const stockStageControls = row.querySelector('[data-stock-stage-controls]');
+        if (row.hasAttribute('data-existing-order-row')) {
+            if (stockStageControls) {
+                stockStageControls.hidden = sourceInput?.value !== 'Stock';
+            }
+
+            return;
+        }
+
         const productId = row.querySelector('[name$="[product_id]"]')?.value;
-        const quantity = Number(row.querySelector('[name$="[qty]"]')?.value ?? 1);
         const product = catalogProducts.find(candidate => String(candidate.id) === String(productId));
         const stockStageInput = row.querySelector('[name$="[stock_stage]"]');
-        const stockStageControls = row.querySelector('[data-stock-stage-controls]');
         const stockByStage = {
             raw: Number(product?.stock_bali_raw_quantity ?? 0) + Number(product?.stock_factory_raw_quantity ?? 0),
             finished: Number(product?.stock_bali_finished_quantity ?? 0) + Number(product?.stock_factory_finished_quantity ?? 0),
         };
-        const rows = [...document.querySelectorAll('#product-container tr')];
-        const rowIndex = rows.indexOf(row);
-        const earlierProductRows = rows.slice(0, rowIndex).filter(earlierRow =>
-            String(earlierRow.querySelector('[name$="[product_id]"]')?.value) === String(productId)
-        );
         if (stockStageInput && !stockStageInput.dataset.userSelected) {
             stockStageInput.value = stockByStage.finished > 0 ? 'finished' : 'raw';
         }
@@ -1497,25 +1674,21 @@
         const selectedStage = stockStageInput?.value ?? 'finished';
         const stockQuantity = stockByStage[selectedStage] ?? 0;
         const canUseStock = product && product.has_factory_sale_price && stockQuantity > 0;
-        let remainingStock = stockQuantity;
-        for (const earlierRow of earlierProductRows) {
-            if (earlierRow.hasAttribute('data-existing-order-row')) {
-                continue;
-            }
+        const remainingStock = stockQuantity;
 
-            const earlierSource = earlierRow.querySelector('[name$="[source]"]')?.value;
-            const earlierStage = earlierRow.querySelector('[name$="[stock_stage]"]')?.value;
-            if (earlierSource === 'Stock' && earlierStage === selectedStage) {
-                const earlierQuantity = Number(earlierRow.querySelector('[name$="[qty]"]')?.value ?? 0);
-                remainingStock = Math.max(0, remainingStock - Math.min(remainingStock, earlierQuantity));
-            }
-        }
-
-        const stockUsed = Math.min(remainingStock, quantity);
         const canUseRemainingStock = canUseStock && remainingStock > 0;
 
+        if (stockOption) {
+            stockOption.disabled = !canUseRemainingStock;
+        }
+
+        if (sourceInput?.value === 'Stock' && !canUseRemainingStock) {
+            sourceInput.value = 'Order';
+            delete sourceInput.dataset.userSelected;
+        }
+
         if (sourceInput && applyDefault && !sourceInput.dataset.userSelected) {
-            sourceInput.value = canUseRemainingStock && earlierProductRows.length === 0 ? 'Stock' : 'Order';
+            sourceInput.value = canUseRemainingStock ? 'Stock' : 'Order';
         }
 
         if (stockStageControls) {
@@ -1527,9 +1700,7 @@
             sourceLabel.textContent = sourceInput?.value === 'Stock'
                 ? remainingStock === 0
                     ? `Stok ${selectedStage === 'raw' ? 'mentah' : 'finishing'} habis`
-                    : stockUsed < quantity
-                        ? `Stok ${selectedStage === 'raw' ? 'mentah' : 'finishing'} ${stockUsed} · Produksi ${quantity - stockUsed}`
-                        : `Stok ${selectedStage === 'raw' ? 'mentah' : 'finishing'} · ${stockUsed} unit`
+                    : `Tersedia ${remainingStock} unit · menunggu konfirmasi PF`
                 : 'Order · Produksi PF';
         }
     }

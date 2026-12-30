@@ -1,20 +1,38 @@
 @extends('layouts.admin')
 
-@section('title', 'Produk Orderan')
+@section('title', request()->routeIs('process-shipping.index', 'customer-shipping.index')
+    ? 'Proses Kirim'
+    : (auth()->user()->isFactoryWorkflow() ? 'Produk Orderan' : 'Produk Sampai'))
 
 @section('content')
-    @php($columnCount = $canAssignSubcontractors ? 13 : 12)
+    @php($isShippingQueue = $isProcessShipping || $isCustomerShipping)
+    @php($showQuantityColumn = $factoryUser || $isCustomerShipping)
+    @php($columnCount = $factoryUser ? ($isProcessShipping ? 8 : 9) : ($isCustomerShipping ? 8 : 7))
+    @php($hasSubcontractorAssignments = $factoryUser
+        && $items->getCollection()->contains(fn ($item) => $item->activeSubcontractorAssignments->isNotEmpty()))
 
     <div class="page-heading">
         <div>
             <p class="page-eyebrow">Operasional</p>
-            <h1>Produk Orderan</h1>
-            <p>Produk muncul sesuai tahap kerja unit yang sedang Anda akses.</p>
+            <h1>{{ $isShippingQueue
+                ? 'Proses Kirim'
+                : ($factoryUser ? 'Produk Orderan' : 'Produk Sampai') }}</h1>
+            <p>{{ $isProcessShipping
+                ? 'Produk yang sudah selesai disetel dan siap dikirim dari Pilar Factory.'
+                : ($isCustomerShipping
+                    ? 'Produk yang sudah diterima PB dan siap dikirim ke tamu.'
+                    : 'Produk muncul sesuai tahap kerja unit yang sedang Anda akses.') }}</p>
         </div>
     </div>
 
+    @if($errors->any())
+        <p class="error" role="alert">{{ $errors->first() }}</p>
+    @endif
+
     <section class="order-list-panel">
-        <form action="{{ route('order-products.index') }}" method="GET" class="search-form orders-filter-form">
+        <form action="{{ $isProcessShipping
+            ? route('process-shipping.index')
+            : ($isCustomerShipping ? route('customer-shipping.index') : route('order-products.index')) }}" method="GET" class="search-form orders-filter-form">
             <input
                 type="search"
                 name="search"
@@ -22,7 +40,7 @@
                 placeholder="Cari produk atau SPK"
                 aria-label="Cari produk atau SPK"
             >
-            @if(count($statuses) > 1)
+            @if(! $isShippingQueue && count($statuses) > 1)
                 <select name="status" aria-label="Filter status produk">
                     <option value="">Semua Status</option>
                     @foreach($statusOptions as $status)
@@ -42,38 +60,144 @@
                         <th>SPK</th>
                         <th>Produk</th>
                         <th>Kategori</th>
-                        @if($canAssignSubcontractors)
-                            <th>Subkontraktor</th>
+                        @if($factoryUser && ! $isShippingQueue)
+                            <th>{{ $hasSubcontractorAssignments ? 'Subcon / Karyawan' : 'Karyawan' }}</th>
                         @endif
-                        <th>Jumlah Order</th>
-                        <th>Sedang Dikerjakan</th>
-                        <th>{{ $factoryUser ? 'Belum Dikerjakan' : 'Sudah Dikerjakan' }}</th>
+                        @if($showQuantityColumn)
+                            <th>{{ $isCustomerShipping || $isProcessShipping ? 'Siap Dikirim' : 'Jumlah Order' }}</th>
+                        @endif
                         <th>Warna</th>
                         <th>Status Produk</th>
                         <th>Target Kirim</th>
-                        <th>Sisa Hari</th>
-                        <th>Status Order</th>
                         <th>Aksi</th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse($items as $item)
-                        @php($factoryCompleted = $factoryUser && in_array($item->factory_status, ['Packing', 'Distribusi'], true))
+                        @php($targetDeadline = $factoryUser ? ($item->order->factory_deadline ?? $item->order->deadline) : $item->order->deadline)
+                        @php($remainingDays = $targetDeadline === null
+                            ? null
+                            : (int) now(auth()->user()->timezone())->startOfDay()->diff($targetDeadline, false)->format('%r%a'))
+                        @php($factoryDisplayStatus = $item->factory_status)
+                        @if($factoryUser && $isProcessShipping && (int) $item->packed_quantity > 0)
+                            @php($factoryDisplayStatus = 'Siap Dikirim')
+                        @elseif($factoryUser && ! $isProcessShipping && $factoryDisplayStatus === 'Packing')
+                            @php($factoryDisplayStatus = $item->source !== 'Stock' && $item->pending_finishing_quantity > 0
+                                ? 'Finishing'
+                                : ((int) $item->packed_quantity > 0 ? 'Siap Dikirim' : 'Dalam Perjalanan'))
+                        @endif
+                        @php($factoryCompleted = $factoryUser && in_array($factoryDisplayStatus, ['Packing', 'Distribusi'], true))
                         @php($stockFactoryReady = $item->source !== 'Stock'
                             || ((int) $item->quality_unchecked_quantity === 0
                                 && (int) $item->service_quantity === 0
                                 && (int) $item->packed_quantity === 0))
+                        @php($pendingStockReview = $factoryUser && $item->stock_review_status === \App\Models\OrderItem::STOCK_REVIEW_PENDING_FACTORY)
+                        @php($factoryDrawing = $item->factory_drawing_image ?? $item->catalogProduct?->factory_mockup)
+                        @php($factorySalePrice = $item->factory_sale_price ?? $item->catalogProduct?->factory_sale_price)
+                        @php($hasRequiredFactoryData = $item->source === 'Stock' || (filled($factoryDrawing) && $factorySalePrice !== null))
+                        @php($productionProgress = min((int) $item->overall_qty_completed, (int) $item->qty))
+                        @php($hasFactoryWorkStarted = $productionProgress > 0
+                            || (int) $item->packed_quantity > 0
+                            || (int) $item->factory_shipped_quantity > 0
+                            || $item->factory_handover_at !== null
+                            || $item->activeSubcontractorAssignments->isNotEmpty())
+                        @php($activeTukangAssignments = $item->pieceworkAssignments->filter(fn ($assignment) => $assignment->employee?->employee_type === 'Tukang'
+                            && $assignment->completed_at === null
+                            && $assignment->cancelled_at === null))
+                        @php($reservedTukangQuantity = $activeTukangAssignments->sum(fn ($assignment) => max(
+                            (int) $assignment->target_quantity
+                                - (int) ($assignment->produced_quantity ?? 0)
+                                - (int) $assignment->completed_quantity
+                                - (int) $assignment->cancelled_quantity,
+                            0,
+                        )))
+                        @php($tukangQuantityAvailable = max($item->factory_production_qty_remaining - $reservedTukangQuantity, 0))
+                        @php($activeBoronganAssignments = $item->pieceworkAssignments->filter(fn ($assignment) => $assignment->employee?->employee_type === 'Borongan'
+                            && $assignment->completed_at === null
+                            && $assignment->cancelled_at === null))
+                        @php($reservedBoronganQuantity = $activeBoronganAssignments->sum(fn ($assignment) => max(
+                            (int) $assignment->target_quantity
+                                - (int) ($assignment->produced_quantity ?? 0)
+                                - (int) $assignment->completed_quantity
+                                - (int) $assignment->cancelled_quantity,
+                            0,
+                        )))
+                        @php($boronganQuantityAvailable = max($item->borongan_finishing_quantity_available - $reservedBoronganQuantity, 0))
+                        @php($finishingProgress = min((int) $item->borongan_finished_quantity, $productionProgress))
+                        @php($boronganOrderDeadline = $item->order->factory_deadline ?? $item->order->deadline)
+                        @php($boronganToday = now(auth()->user()->timezone())->toDateString())
+                        @php($boronganDefaultDeadline = $boronganOrderDeadline !== null && $boronganOrderDeadline->toDateString() >= $boronganToday
+                            ? $boronganOrderDeadline->toDateString()
+                            : $boronganToday)
+                        @php($isNewFactoryItem = ! $hasFactoryWorkStarted
+                            && ($item->factory_status === 'None'
+                                || ($item->source !== 'Stock'
+                                    && ! $hasRequiredFactoryData
+                                    && in_array($item->factory_status, ['Produksi', 'Siap Produksi'], true))))
+                        @php($factoryStatusLabel = $pendingStockReview
+                            ? 'Pemeriksaan Stok'
+                            : ($item->source !== 'Stock'
+                                && $hasRequiredFactoryData
+                                && ! $hasFactoryWorkStarted
+                                && in_array($item->factory_status, ['None', 'Siap Produksi'], true)
+                                    ? 'Siap Produksi'
+                                    : ($isNewFactoryItem
+                                        ? 'New'
+                                        : ($factoryDisplayStatus === 'Ready'
+                                            ? 'Selesai'
+                                            : ($factoryDisplayStatus === 'None'
+                                                ? ($productionProgress >= (int) $item->qty ? 'Finishing' : 'Produksi')
+                                                : $factoryDisplayStatus)))))
+                        @php($subconEligible = in_array($item->factory_status, ['Siap Produksi', 'Produksi'], true)
+                            && (filled($item->factory_drawing_image) || filled($item->catalogProduct?->factory_mockup))
+                            && ($item->source === 'Stock' || $item->factory_sale_price !== null)
+                            && $stockFactoryReady
+                            && ! $item->pieceworkAssignments->contains(fn ($assignment) => $assignment->cancelled_at === null)
+                            && $item->factory_qty_remaining > 0)
+                        @php($tukangOrderDeadline = $item->order->factory_deadline ?? $item->order->deadline)
+                        @php($tukangAssignmentDeadlineAllowed = $tukangOrderDeadline === null
+                            || $tukangOrderDeadline->toDateString() >= now(auth()->user()->timezone())->toDateString())
+                        @php($canAssignTukang = $factoryUser
+                            && ! $isProcessShipping
+                            && in_array($item->factory_status, ['Siap Produksi', 'Produksi'], true)
+                            && $stockFactoryReady
+                            && filled($factoryDrawing)
+                            && $factorySalePrice !== null
+                            && $item->activeSubcontractorAssignments->isEmpty()
+                            && $activeTukangAssignments->isEmpty()
+                            && $tukangQuantityAvailable > 0
+                            && $tukangAssignmentDeadlineAllowed)
+                        @php($canAssignBorongan = $factoryUser
+                            && $canAssignFactoryAttendance
+                            && $factoryEmployees->isNotEmpty()
+                            && ! in_array($item->factory_status, ['None', 'New', 'Service'], true)
+                            && filled($factoryDrawing)
+                            && $factorySalePrice !== null
+                            && $item->activeSubcontractorAssignments->isEmpty()
+                            && $boronganQuantityAvailable > 0)
+                        @php($canAssignHarian = $factoryUser
+                            && $canAssignFactoryAttendance
+                            && $dailyEmployees->isNotEmpty()
+                            && $item->finishingAssignments->isEmpty()
+                            && $item->finishing_quantity_available > 0)
+                        @php($hasStatusSelect = ! $isProcessShipping && ($factoryUser
+                            ? ! $pendingStockReview && ! in_array($item->factory_status, ['Service', 'Finishing', 'Packing', 'Proses Kirim', 'Distribusi'], true)
+                            : ($item->source !== 'Stock' && $item->status !== 'Dalam Perjalanan')))
                         <tr @class(['factory-complete-row' => $factoryCompleted])>
                             @php($itemProductStatuses = $factoryUser
-                                ? ($item->factory_status === 'Distribusi'
-                                    ? ['Distribusi', 'Produksi']
-                                    : ($item->factory_status === 'Siap Produksi'
-                                        ? ['Siap Produksi', 'Produksi']
-                                    : ($item->factory_status === 'Proses Kirim'
-                                        ? ['Produksi', 'Proses Kirim', 'Distribusi']
-                                        : ($item->factory_status === 'None'
-                                            ? ['None', 'Siap Produksi', 'Produksi', 'Proses Kirim']
-                                            : ['Produksi', 'Proses Kirim']))))
+                                ? ($item->order->is_stock_order
+                                    ? ['Produksi', 'Finishing']
+                                    : ($factoryStatusLabel === 'New'
+                                        ? ['None', 'Siap Produksi', 'Produksi']
+                                        : ($item->factory_status === 'Distribusi'
+                                        ? ['Distribusi', 'Produksi']
+                                        : ($item->factory_status === 'Siap Produksi'
+                                            ? ['Siap Produksi', 'Produksi']
+                                            : ($item->factory_status === 'Proses Kirim'
+                                                ? ['Produksi', 'Distribusi']
+                                                : ($item->factory_status === 'None'
+                                                    ? ['None', 'Siap Produksi', 'Produksi']
+                                                    : ['Produksi']))))))
                                 : $productStatuses)
                             <td>
                                 @if(auth()->user()->canAccessMenu('orders'))
@@ -84,63 +208,79 @@
                             </td>
                             <td>{{ $item->product }}</td>
                             <td>{{ $item->category?->name ?? '-' }}</td>
-                            @if($canAssignSubcontractors)
+                            @if($factoryUser && ! $isShippingQueue && ! $canAssignSubcontractors)
+                                <td>
+                                    @foreach($item->activeSubcontractorAssignments as $assignment)
+                                        <div>
+                                            <strong>Subcon: {{ $assignment->subcontractor->name }}</strong>
+                                            <small>{{ $assignment->assigned_quantity }} unit · {{ $assignment->status }}</small>
+                                        </div>
+                                    @endforeach
+                                    @foreach([
+                                        'Tukang' => $activeTukangAssignments,
+                                        'Borongan' => $activeBoronganAssignments,
+                                    ] as $workerType => $workerAssignments)
+                                        @foreach($workerAssignments as $assignment)
+                                            <div>
+                                                <strong>{{ $workerType }}: {{ $assignment->employee?->full_name ?? 'Karyawan tidak tersedia' }}</strong>
+                                                <small class="employee-assignment-quantity">{{ $assignment->target_quantity }} unit</small>
+                                            </div>
+                                        @endforeach
+                                    @endforeach
+                                    @foreach($item->finishingAssignments as $assignment)
+                                        <div>
+                                            <strong>Finishing: {{ $assignment->employee?->full_name ?? 'Karyawan tidak tersedia' }}</strong>
+                                            <small>{{ $assignment->remaining_quantity }} unit tersisa · {{ $assignment->completed_quantity }}/{{ $assignment->target_quantity }}</small>
+                                        </div>
+                                    @endforeach
+                                    @if($item->activeSubcontractorAssignments->isEmpty()
+                                        && $activeTukangAssignments->isEmpty()
+                                        && $activeBoronganAssignments->isEmpty()
+                                        && $item->finishingAssignments->isEmpty())
+                                        <span class="muted">Belum ada karyawan ditugaskan</span>
+                                    @endif
+                                </td>
+                            @endif
+                            @if(! $isShippingQueue && $canAssignSubcontractors)
                                 <td>
                                     @php($hasEmployeePieceworkAssignment = $item->pieceworkAssignments->contains(fn ($assignment) => $assignment->cancelled_at === null))
                                     @forelse($item->activeSubcontractorAssignments as $assignment)
                                         <div>
                                             {{ $assignment->subcontractor->name }}
-                                            <small>{{ $assignment->assigned_quantity }} unit · {{ $assignment->status }}</small>
+                                            <small>
+                                                {{ $assignment->assigned_quantity }} unit
+                                                @if($assignment->unit_price !== null)
+                                                    · Rp {{ number_format((float) $assignment->unit_price, 0, ',', '.') }}/unit
+                                                @endif
+                                                · {{ $assignment->status }}
+                                            </small>
                                         </div>
                                     @empty
-                                        <span class="muted">Belum dialokasikan</span>
+                                        @if($hasSubcontractorAssignments)
+                                            <span class="muted">Belum dialokasikan</span>
+                                        @endif
                                     @endforelse
-                                    @if($hasEmployeePieceworkAssignment)
-                                        <small class="muted">Produk sudah ditugaskan ke karyawan borongan; pilih subcon untuk produk lain.</small>
-                                    @endif
-
                                     @php($activePieceworkAssignments = $item->pieceworkAssignments->filter(fn ($assignment) => $assignment->completed_at === null && $assignment->cancelled_at === null))
                                     @forelse($activePieceworkAssignments as $assignment)
                                         <div>
-                                            <strong>{{ $assignment->employee?->full_name ?? 'Karyawan tidak tersedia' }}</strong>
-                                            <small>{{ $assignment->target_quantity }} unit · {{ $assignment->produced_quantity ?? 0 }}/{{ $assignment->target_quantity }}</small>
+                                            <strong>{{ $assignment->employee?->employee_type ?? 'Karyawan' }}: {{ $assignment->employee?->full_name ?? 'Karyawan tidak tersedia' }}</strong>
+                                            <small class="employee-assignment-quantity">{{ $assignment->target_quantity }} unit</small>
                                         </div>
-                                        <form action="{{ route('piecework-assignments.update', $assignment) }}" method="POST" class="compact-form">
-                                            @csrf
-                                            @method('PATCH')
-                                            <p class="muted">Pekerja tidak dapat dipindahkan. Batalkan sisa tugas, lalu buat tugas baru melalui absensi.</p>
-                                            <label class="sr-only" for="piecework-quantity-{{ $assignment->id }}">Jumlah target</label>
-                                            <input
-                                                id="piecework-quantity-{{ $assignment->id }}"
-                                                type="number"
-                                                name="target_quantity"
-                                                min="{{ max((int) $assignment->produced_quantity + (int) $assignment->completed_quantity + (int) $assignment->cancelled_quantity, 1) }}"
-                                                max="{{ max(1, $item->factory_qty_remaining + $assignment->target_quantity) }}"
-                                                value="{{ old('target_quantity', $assignment->target_quantity) }}"
-                                                required
-                                            >
-                                            <label class="sr-only" for="piecework-assignment-price-{{ $assignment->id }}">Harga borongan per unit untuk {{ $item->product }}</label>
-                                            <input
-                                                id="piecework-assignment-price-{{ $assignment->id }}"
-                                                type="text"
-                                                name="unit_price"
-                                                value="{{ $assignment->unit_price !== null ? number_format((float) $assignment->unit_price, 2, '.', ',') : '' }}"
-                                                inputmode="decimal"
-                                                autocomplete="off"
-                                                data-money-input
-                                                required
-                                            >
-                                            <label class="sr-only" for="piecework-deadline-{{ $assignment->id }}">Deadline borongan</label>
-                                            <input
-                                                id="piecework-deadline-{{ $assignment->id }}"
-                                                type="date"
-                                                name="target_deadline"
-                                                value="{{ old('target_deadline', $assignment->target_deadline?->format('Y-m-d')) }}"
-                                            >
-                                            <button type="submit" class="btn">Simpan perubahan</button>
-                                        </form>
                                     @empty
                                     @endforelse
+
+                                    @foreach($item->finishingAssignments as $assignment)
+                                        <div>
+                                            <strong>Finishing: {{ $assignment->employee?->full_name ?? 'Karyawan tidak tersedia' }}</strong>
+                                            <small>{{ $assignment->remaining_quantity }} unit tersisa · {{ $assignment->completed_quantity }}/{{ $assignment->target_quantity }}</small>
+                                        </div>
+                                    @endforeach
+
+                                    @if($activePieceworkAssignments->isEmpty()
+                                        && $item->finishingAssignments->isEmpty()
+                                        && $item->activeSubcontractorAssignments->isEmpty())
+                                        <span class="muted">Belum ada karyawan ditugaskan</span>
+                                    @endif
 
                                     @if(in_array($item->factory_status, ['Siap Produksi', 'Produksi'], true)
                                         && (filled($item->factory_drawing_image)
@@ -149,38 +289,6 @@
                                         && $stockFactoryReady
                                         && ! $hasEmployeePieceworkAssignment
                                         && $item->factory_qty_remaining > 0)
-                                        <form action="{{ route('order-products.subcontractor-assignments.store', $item) }}" method="POST" class="compact-form">
-                                            @csrf
-                                            <label class="sr-only" for="subcontractor-{{ $item->id }}">Subkontraktor untuk {{ $item->product }}</label>
-                                            <select id="subcontractor-{{ $item->id }}" name="subcontractor_id" required>
-                                                <option value="">Pilih subcon</option>
-                                                @foreach($subcontractors as $subcontractor)
-                                                    @if($subcontractor->is_active)
-                                                        <option value="{{ $subcontractor->id }}" @selected((string) old('subcontractor_id') === (string) $subcontractor->id)>
-                                                            {{ $subcontractor->name }}
-                                                        </option>
-                                                    @endif
-                                                @endforeach
-                                            </select>
-                                            <label class="sr-only" for="subcontractor-quantity-{{ $item->id }}">Jumlah untuk subcon</label>
-                                            <input
-                                                id="subcontractor-quantity-{{ $item->id }}"
-                                                type="number"
-                                                name="quantity"
-                                                min="1"
-                                                max="{{ $item->factory_qty_remaining }}"
-                                                value="{{ old('quantity', $item->factory_qty_remaining) }}"
-                                                required
-                                            >
-                                            <label class="sr-only" for="subcontractor-deadline-{{ $item->id }}">Deadline pekerjaan subcon</label>
-                                            <input
-                                                id="subcontractor-deadline-{{ $item->id }}"
-                                                type="date"
-                                                name="target_deadline"
-                                                value="{{ old('target_deadline', $item->order->deadline?->format('Y-m-d')) }}"
-                                            >
-                                            <button type="submit" class="btn">Alokasikan</button>
-                                        </form>
                                     @endif
                                     @error('subcontractor_id')
                                         <span class="form-error">{{ $message }}</span>
@@ -190,125 +298,42 @@
                                     @enderror
                                 </td>
                             @endif
-                            <td>{{ $factoryUser ? $item->factory_quantity : $item->qty }}</td>
-                            <td>
-                                @if($factoryCompleted)
-                                    {{ $item->qty_completed }}
-                                @elseif($factoryUser && $item->source !== 'Stock' && $item->factory_status !== 'Service')
-                                    <label class="sr-only" for="qty-completed-{{ $item->id }}">Sudah dikerjakan untuk {{ $item->product }}</label>
-                                    <input
-                                        class="product-progress-input"
-                                        id="qty-completed-{{ $item->id }}"
-                                        type="number"
-                                        name="items[{{ $item->id }}][qty_completed]"
-                                        form="update-order-product-{{ $item->id }}"
-                                        min="0"
-                                        max="{{ $factoryUser ? $item->factory_quantity : $item->qty }}"
-                                        value="{{ old("items.{$item->id}.qty_completed", $item->qty_completed) }}"
-                                        required
-                                    >
-                                    @error("items.{$item->id}.qty_completed")
-                                        <span class="form-error">{{ $message }}</span>
-                                    @enderror
-                                @else
-                                    {{ $item->qty_completed }}
-                                @endif
-                            </td>
-                            <td>{{ $factoryUser ? $item->factory_qty_remaining : $item->finishing_completed_quantity }}</td>
+                            @if($showQuantityColumn)
+                                <td>{{ $isCustomerShipping
+                                    ? $item->customer_shipping_available_quantity
+                                    : ($isProcessShipping ? (int) $item->packed_quantity : $item->factory_quantity) }}</td>
+                            @endif
                             <td>{{ $item->color ?? '-' }}</td>
                             <td>
-                                @if($factoryUser)
+                                @if($isCustomerShipping)
+                                    <strong>Diterima PB</strong>
+                                @elseif($factoryUser)
+                                    @if($pendingStockReview)
+                                        <strong>Menunggu konfirmasi stok fisik</strong>
+                                        <p>PB meminta {{ $item->qty }} unit {{ $item->stock_stage === 'raw' ? 'mentah' : 'finishing' }}. Masukkan jumlah yang benar-benar tersedia.</p>
+                                    @endif
                                     <strong>{{ $item->factory_status === 'Distribusi'
                                         ? 'Selesai di Factory'
-                                        : ($item->factory_status === 'None' || ($item->status === 'Produksi' && $item->source !== 'Stock' && blank($item->factory_drawing_image))
-                                            ? 'New'
-                                            : $item->factory_status) }}</strong>
-                                    @if($item->factory_status === 'Produksi' && filled($item->factory_drawing_image))
-                                        <p>Produksi tersisa: {{ $item->factory_qty_remaining }} unit</p>
-                                        <p>Finishing tersedia: {{ $item->finishing_quantity_available }} unit</p>
-                                    @endif
-                                    @php($factorySalePrice = $item->factory_sale_price ?? $item->catalogProduct?->factory_sale_price)
-                                    @if($factorySalePrice !== null)
-                                        <p>Harga jual ke PB: Rp {{ number_format((float) $factorySalePrice, 0, ',', '.') }} / unit</p>
-                                        @php($factorySaleQuantity = $item->source === 'Stock' ? min((int) $item->stock_factory_quantity, (int) $item->qty) : (int) $item->qty)
-                                        @if($factorySaleQuantity > 0)
-                                            <p>Total harga PF: Rp {{ number_format((float) $factorySalePrice * $factorySaleQuantity, 0, ',', '.') }}</p>
+                                        : $factoryStatusLabel }}</strong>
+                                    @if(in_array($factoryDisplayStatus, ['Produksi', 'Finishing'], true) && filled($factoryDrawing))
+                                        <p>Produksi: {{ $productionProgress }}/{{ $item->qty }}</p>
+                                        @if($productionProgress > 0)
+                                            <p>Finishing: {{ $finishingProgress }}/{{ $productionProgress }}</p>
+                                        @endif
+                                        @if($finishingProgress > 0)
+                                            <p>Setel: {{ min((int) $item->packed_quantity, $finishingProgress) }}/{{ $finishingProgress }}</p>
                                         @endif
                                     @endif
-                                    @if(in_array($item->factory_status, ['None', 'Service', 'Siap Produksi', 'Produksi'], true))
-                                        <details class="factory-price-edit">
-                                            <summary class="icon-button" aria-label="Edit harga PF {{ $item->product }}" title="Edit harga PF">
-                                                <x-layout.icon name="pencil" />
-                                            </summary>
-                                            <form action="{{ route('order-products.factory-drawing.update', $item) }}" method="POST" class="compact-form">
-                                                @csrf
-                                                @method('PATCH')
-                                                <label class="sr-only" for="factory-sale-price-queue-{{ $item->id }}">Harga PF per unit</label>
-                                                <input
-                                                    id="factory-sale-price-queue-{{ $item->id }}"
-                                                    type="text"
-                                                    name="factory_sale_price"
-                                                    inputmode="decimal"
-                                                    data-money-input
-                                                    value="{{ $factorySalePrice !== null ? number_format((float) $factorySalePrice, 2, '.', ',') : '' }}"
-                                                >
-                                                <button type="submit" class="btn primary">Simpan harga</button>
-                                            </form>
-                                        </details>
+                                    @if($factorySalePrice !== null)
                                     @endif
-                                    @if($item->source !== 'Stock' && $item->factory_status === 'None')
+                                    @if($item->source !== 'Stock' && $factoryStatusLabel === 'New')
                                         <p class="muted">Status tetap New sampai foto kerja PF dan harga jual ke PB tersimpan.</p>
                                     @endif
-                                    @if($item->source !== 'Stock'
-                                        && $item->factory_status === 'Produksi'
-                                        && $item->factory_sale_price === null)
-                                        <p class="muted">Simpan harga jual ke PB sebelum produk dialokasikan ke subcon.</p>
+                                    @if((int) $item->packed_quantity > 0)
+                                        <p>Siap dikirim dari PF: {{ $item->packed_quantity }} unit</p>
                                     @endif
-                                    @if((in_array($item->status, ['Distribusi', 'Produksi'], true)
-                                            || $item->factory_status === 'Service')
-                                        && ($item->source !== 'Stock' || (int) $item->quality_damaged_quantity > 0))
-                                        @if($item->factory_drawing_image)
-                                            <a href="{{ Storage::disk('public')->url($item->factory_drawing_image) }}" target="_blank" rel="noopener">Lihat gambar kerja</a>
-                                        @elseif($item->factory_status === 'Produksi' || $item->status === 'Produksi')
-                                            <span class="muted">
-                                                @if($item->source !== 'Stock' && filled($item->catalogProduct?->factory_mockup))
-                                                    Mockup PF dari katalog akan digunakan jika gambar baru tidak diunggah.
-                                                @else
-                                                    Belum ada gambar kerja; produk belum dapat ditugaskan.
-                                                @endif
-                                            </span>
-                                        @endif
-                                        <form action="{{ route('order-products.factory-drawing.update', $item) }}" method="POST" enctype="multipart/form-data" class="compact-form">
-                                            @csrf
-                                            @method('PATCH')
-                                            <label for="factory-drawing-{{ $item->id }}">
-                                                {{ $item->factory_status === 'Service'
-                                                    ? 'Gambar PF (opsional untuk Service)'
-                                                    : ($item->factory_drawing_image
-                                                    ? 'Ganti gambar kerja (opsional)'
-                                                    : (filled($item->catalogProduct?->factory_mockup)
-                                                        ? 'Unggah gambar kerja baru (opsional)'
-                                                        : ($item->source === 'Stock' ? 'Unggah gambar kerja tukang' : 'Unggah gambar kerja tukang PF'))) }}
-                                            </label>
-                                            <input
-                                                id="factory-drawing-{{ $item->id }}"
-                                                type="file"
-                                                name="factory_drawing_image"
-                                                accept="image/jpeg,image/png,image/webp"
-                                                @if(blank($item->factory_drawing_image) && blank($item->catalogProduct?->factory_mockup) && $item->source === 'Stock' && $item->factory_status !== 'Service') required @endif
-                                            >
-                                            @error('factory_drawing_image')
-                                                <span class="form-error">{{ $message }}</span>
-                                            @enderror
-                                            @if($item->source !== 'Stock' && $item->factory_status === 'None')
-                                                <small>Produksi dimulai setelah gambar PF dan harga jual tersedia.</small>
-                                            @endif
-                                            <button type="submit" class="btn primary">Simpan gambar PF</button>
-                                        </form>
-                                    @elseif($item->factory_status === 'Finishing')
-                                        <p>Finishing tersedia: {{ $item->finishing_quantity_available }} unit</p>
-                                    @elseif($item->factory_status === 'Packing')
-                                        <p>Dalam perjalanan / menunggu pemeriksaan PB: {{ $item->packed_quantity }} unit</p>
+                                    @if((int) $item->factory_shipped_quantity > 0)
+                                        <p>Dalam perjalanan / menunggu pemeriksaan PB: {{ $item->factory_shipped_quantity }} unit</p>
                                     @endif
                                 @elseif($item->source === 'Stock'
                                     && (in_array($item->status, ['Distribusi', 'Dalam Perjalanan'], true)
@@ -333,8 +358,11 @@
                                             @endforeach
                                         </div>
                                     @endif
-                                @elseif($item->status === 'Dalam Perjalanan')
+                                @elseif(in_array($item->status, ['Dalam Perjalanan', 'Proses Kirim'], true))
                                     <p>Hasil pemeriksaan PB: {{ $item->quality_inspected_quantity }}/{{ $item->finishing_completed_quantity }} unit</p>
+                                    @if((int) $item->packed_quantity > 0)
+                                        <p class="muted">{{ $item->packed_quantity }} unit masih tercatat siap dikirim dari PF.</p>
+                                    @endif
                                     @if($item->quality_inspection_available_quantity > 0)
                                         <form action="{{ route('order-products.quality.store', $item) }}" method="POST" enctype="multipart/form-data" class="compact-form" data-quality-evidence-form>
                                             @csrf
@@ -348,15 +376,17 @@
                                             <input id="quality-quantity-{{ $item->id }}" type="number" name="quantity" min="1" max="{{ $item->quality_inspection_available_quantity }}" required>
                                             <label for="quality-note-{{ $item->id }}">Catatan</label>
                                             <textarea id="quality-note-{{ $item->id }}" name="note" rows="2" maxlength="1000"></textarea>
-                                            <label for="quality-evidence-{{ $item->id }}">Bukti foto (wajib untuk Rusak/Kurang)</label>
-                                            <input id="quality-evidence-{{ $item->id }}" type="file" name="evidence" accept="image/jpeg,image/png,image/webp" data-quality-evidence>
+                                            <div data-quality-evidence-field hidden>
+                                                <label for="quality-evidence-{{ $item->id }}">Bukti foto (wajib untuk Rusak/Kurang)</label>
+                                                <input id="quality-evidence-{{ $item->id }}" type="file" name="evidence" accept="image/jpeg,image/png,image/webp" data-quality-evidence disabled>
+                                            </div>
                                             @error('evidence')
                                                 <span class="form-error">{{ $message }}</span>
                                             @enderror
                                             <button type="submit" class="btn primary">Simpan hasil QC</button>
                                         </form>
                                     @endif
-                                @else
+                                @elseif(! $isCustomerShipping)
                                     <select
                                         class="product-status-select"
                                         name="items[{{ $item->id }}][status]"
@@ -379,41 +409,299 @@
                                         <span class="form-error">{{ $message }}</span>
                                     @enderror
                                 @endif
-                                @unless($factoryUser || $item->source === 'Stock')
-                                    <label for="status-image-{{ $item->id }}">Mockup produk (maksimal 10 foto)</label>
-                                    <input
-                                        id="status-image-{{ $item->id }}"
-                                        type="file"
-                                        name="items[{{ $item->id }}][status_images][]"
-                                        form="update-order-product-{{ $item->id }}"
-                                        accept="image/jpeg,image/png,image/webp"
-                                        multiple
-                                        data-status-photo-input
-                                    >
-                                    @error("items.{$item->id}.status_images")
-                                        <span class="form-error">{{ $message }}</span>
-                                    @enderror
-                                @endunless
                             </td>
-                            <td>{{ $item->order->deadline?->format('d/m/Y') ?? '-' }}</td>
                             <td>
-                                @if($item->days_remaining === null)
-                                    -
-                                @elseif($item->days_remaining < 0)
-                                    Terlambat {{ abs($item->days_remaining) }} hari
-                                @elseif($item->days_remaining === 0)
-                                    Hari ini
-                                @else
-                                    {{ $item->days_remaining }} hari lagi
+                                <span>{{ $targetDeadline?->format('M d Y') ?? '-' }}</span>
+                                @if($remainingDays !== null)
+                                    <small class="deadline-remaining">
+                                        @if($remainingDays < 0)
+                                            Terlambat {{ abs($remainingDays) }} hari
+                                        @elseif($remainingDays === 0)
+                                            Hari ini
+                                        @else
+                                            {{ $remainingDays }} hari lagi
+                                        @endif
+                                    </small>
                                 @endif
-                            </td>
-                            <td>
-                                {{ $item->order->status === 'None' ? 'New' : $item->order->status }}
-                                @if($item->order->is_urgent)
+                                @if($factoryUser ? $item->order->is_factory_urgent : $item->order->is_urgent)
                                     <span class="urgent">URGENT</span>
                                 @endif
                             </td>
                             <td>
+                                @if($isCustomerShipping)
+                                    <p>Sudah dikirim: {{ (int) $item->customer_shipped_quantity }} unit</p>
+                                    <form
+                                        action="{{ route('order-products.customer-shipping.store', $item) }}"
+                                        method="POST"
+                                        class="compact-form"
+                                    >
+                                        @csrf
+                                        <strong>Siap dikirim ke tamu · {{ $item->customer_shipping_available_quantity }} unit</strong>
+                                        <label for="customer-shipping-quantity-{{ $item->id }}">Jumlah dikirim</label>
+                                        <input
+                                            id="customer-shipping-quantity-{{ $item->id }}"
+                                            type="number"
+                                            name="quantity"
+                                            min="1"
+                                            max="{{ $item->customer_shipping_available_quantity }}"
+                                            value="{{ $item->customer_shipping_available_quantity }}"
+                                            required
+                                        >
+                                        <button type="submit" class="btn primary">Catat sudah dikirim</button>
+                                    </form>
+                                @endif
+                                @if($isProcessShipping
+                                    && $factoryUser
+                                    && (int) $item->packed_quantity > 0)
+                                    <form
+                                        action="{{ route('order-products.factory-shipping-check.store', $item) }}"
+                                        method="POST"
+                                        enctype="multipart/form-data"
+                                        class="compact-form"
+                                    >
+                                        @csrf
+                                        <strong>Daftar kirim PF · {{ $item->packed_quantity }} unit</strong>
+                                        <label for="factory-shipping-result-{{ $item->id }}">Hasil pemeriksaan</label>
+                                        <select id="factory-shipping-result-{{ $item->id }}" name="result" required data-shipping-evidence-result>
+                                            <option value="Bagus">Bagus · kirim ke PB</option>
+                                            <option value="Rusak Kirim">Rusak · tetap kirim ke PB</option>
+                                            <option value="Rusak">Rusak · balik finishing</option>
+                                            <option value="Hancur">Hancur · kembali produksi</option>
+                                        </select>
+                                        <label for="factory-shipping-quantity-{{ $item->id }}">Jumlah</label>
+                                        <input
+                                            id="factory-shipping-quantity-{{ $item->id }}"
+                                            type="number"
+                                            name="quantity"
+                                            min="1"
+                                            max="{{ $item->packed_quantity }}"
+                                            value="{{ $item->packed_quantity }}"
+                                            required
+                                        >
+                                        <div data-shipping-evidence-field hidden>
+                                            <label for="factory-shipping-evidence-{{ $item->id }}">Bukti foto kerusakan</label>
+                                            <input
+                                                id="factory-shipping-evidence-{{ $item->id }}"
+                                                type="file"
+                                                name="evidence"
+                                                accept="image/jpeg,image/png,image/webp"
+                                                data-shipping-evidence
+                                                disabled
+                                            >
+                                        </div>
+                                        <button type="submit" class="btn primary">Simpan hasil kirim</button>
+                                    </form>
+                                @endif
+                                @if($pendingStockReview)
+                                    <form
+                                        action="{{ route('order-items.stock-review.factory', $item) }}"
+                                        method="POST"
+                                        class="compact-form"
+                                    >
+                                        @csrf
+                                        @method('PATCH')
+                                        <label for="stock-review-quantity-{{ $item->id }}">Jumlah tersedia secara fisik</label>
+                                        <input
+                                            id="stock-review-quantity-{{ $item->id }}"
+                                            type="number"
+                                            name="available_quantity"
+                                            min="0"
+                                            max="{{ $item->qty }}"
+                                            value="{{ $item->qty }}"
+                                            required
+                                        >
+                                        <button type="submit" class="btn primary" name="action" value="confirm">Konfirmasi stok</button>
+                                        <button type="submit" class="btn" name="action" value="decline" formnovalidate>Tidak ada · jadi Order</button>
+                                    </form>
+                                @endif
+                                @if($canAssignSubcontractors && $subconEligible)
+                                    <details class="subcon-allocation-details">
+                                        <summary class="btn btn-secondary">Tugaskan Subcon</summary>
+                                        <form action="{{ route('order-products.subcontractor-assignments.store', $item) }}" method="POST" class="compact-form" data-subcon-allocation-form>
+                                            @csrf
+                                            <label for="subcontractor-action-{{ $item->id }}">Subcon</label>
+                                            <select id="subcontractor-{{ $item->id }}" name="subcontractor_id" required>
+                                                <option value="">Pilih subcon</option>
+                                                @foreach($subcontractors as $subcontractor)
+                                                    @if($subcontractor->is_active)
+                                                        @php($subcontractorCapacity = max(
+                                                            0,
+                                                            ((int) $subcontractor->employee_count * (int) $monthlyCapacityPerEmployee)
+                                                                - (int) round((float) $subcontractor->active_capacity),
+                                                        ))
+                                                        <option value="{{ $subcontractor->id }}" @disabled($subcontractorCapacity === 0)>
+                                                            {{ $subcontractor->name }} · {{ number_format($subcontractor->employee_count) }} karyawan · kapasitas tersedia Rp {{ number_format($subcontractorCapacity, 0, ',', '.') }}
+                                                        </option>
+                                                    @endif
+                                                @endforeach
+                                            </select>
+                                            <div class="subcon-allocation-list" data-subcon-allocation-list>
+                                                <div class="subcon-allocation-row" data-subcon-allocation-row>
+                                                    <label>
+                                                        <span>Jumlah</span>
+                                                        <input type="number" name="allocations[0][quantity]" min="1" max="{{ $item->factory_qty_remaining }}" value="{{ $item->factory_qty_remaining }}" required>
+                                                    </label>
+                                                    <label>
+                                                        <span>Harga per barang (Rp)</span>
+                                                        <input type="text" name="allocations[0][unit_price]" inputmode="decimal" data-money-input required>
+                                                    </label>
+                                                    <button type="button" class="btn" data-remove-subcon-allocation hidden>Hapus baris</button>
+                                                </div>
+                                            </div>
+                                            <button type="button" class="btn" data-add-subcon-allocation>+ Tambah harga berbeda</button>
+                                            <label for="subcontractor-action-deadline-{{ $item->id }}">Deadline pekerjaan subcon</label>
+                                            <input
+                                                id="subcontractor-action-deadline-{{ $item->id }}"
+                                                type="date"
+                                                name="target_deadline"
+                                                value="{{ $item->order->deadline?->format('Y-m-d') }}"
+                                            >
+                                            <button type="submit" class="btn primary">Tugaskan Subcon</button>
+                                        </form>
+                                    </details>
+                                @endif
+                                @if($canAssignTukang && $tukangEmployees->isNotEmpty())
+                                    @php($tukangToday = now(auth()->user()->timezone())->toDateString())
+                                    @php($tukangDefaultDeadline = $tukangOrderDeadline !== null
+                                        ? $tukangOrderDeadline->toDateString()
+                                        : $tukangToday)
+                                    <details class="subcon-allocation-details">
+                                        <summary class="btn btn-secondary">Tugaskan Tukang</summary>
+                                        <form
+                                            action="{{ route('order-items.piecework-assignments.store', $item) }}"
+                                            method="POST"
+                                            class="compact-form"
+                                            data-factory-borongan-assignment-form
+                                            data-order-deadline="{{ $boronganOrderDeadline?->toDateString() ?? '' }}"
+                                        >
+                                            @csrf
+                                            <label for="tukang-employee-{{ $item->id }}">Tukang</label>
+                                            <select id="tukang-employee-{{ $item->id }}" name="employee_id" required>
+                                                <option value="">Pilih Tukang</option>
+                                                @foreach($tukangEmployees as $tukangEmployee)
+                                                    <option value="{{ $tukangEmployee->id }}">{{ $tukangEmployee->full_name }}</option>
+                                                @endforeach
+                                            </select>
+                                            <label for="tukang-quantity-{{ $item->id }}">Jumlah target</label>
+                                            <input
+                                                id="tukang-quantity-{{ $item->id }}"
+                                                type="number"
+                                                name="target_quantity"
+                                                min="1"
+                                                max="{{ $tukangQuantityAvailable }}"
+                                                value="{{ $tukangQuantityAvailable }}"
+                                                required
+                                            >
+                                            <label for="tukang-unit-price-{{ $item->id }}">Tarif Tukang per unit (Rp)</label>
+                                            <input
+                                                id="tukang-unit-price-{{ $item->id }}"
+                                                type="text"
+                                                name="unit_price"
+                                                inputmode="decimal"
+                                                data-money-input
+                                                autocomplete="off"
+                                                required
+                                            >
+                                            <label for="tukang-deadline-{{ $item->id }}">Deadline</label>
+                                            <input
+                                                id="tukang-deadline-{{ $item->id }}"
+                                                type="date"
+                                                name="target_deadline"
+                                                value="{{ $tukangDefaultDeadline }}"
+                                                min="{{ $tukangToday }}"
+                                                @if($tukangOrderDeadline) max="{{ $tukangOrderDeadline->toDateString() }}" @endif
+                                                required
+                                            >
+                                            <button type="submit" class="btn primary">Simpan tugas Tukang</button>
+                                        </form>
+                                    </details>
+                                @endif
+                                @if($canAssignBorongan)
+                                    <details class="subcon-allocation-details">
+                                        <summary class="btn btn-secondary">Tugaskan Borongan</summary>
+                                        <form
+                                            action="{{ route('order-items.piecework-assignments.store', $item) }}"
+                                            method="POST"
+                                            class="compact-form"
+                                        >
+                                            @csrf
+                                            <input type="hidden" name="work_type" value="Borongan">
+                                            <label for="borongan-employee-{{ $item->id }}">Karyawan Borongan</label>
+                                            <select id="borongan-employee-{{ $item->id }}" name="employee_id" required>
+                                                <option value="">Pilih karyawan</option>
+                                                @foreach($factoryEmployees as $factoryEmployee)
+                                                    <option value="{{ $factoryEmployee->id }}">{{ $factoryEmployee->full_name }}</option>
+                                                @endforeach
+                                            </select>
+                                            <label for="borongan-quantity-{{ $item->id }}">Jumlah target finishing</label>
+                                            <input
+                                                id="borongan-quantity-{{ $item->id }}"
+                                                type="number"
+                                                name="target_quantity"
+                                                min="1"
+                                                max="{{ $boronganQuantityAvailable }}"
+                                                value="{{ $boronganQuantityAvailable }}"
+                                                required
+                                            >
+                                            <label for="borongan-unit-price-{{ $item->id }}">Tarif Borongan per unit (Rp)</label>
+                                            <input
+                                                id="borongan-unit-price-{{ $item->id }}"
+                                                type="text"
+                                                name="unit_price"
+                                                inputmode="decimal"
+                                                data-money-input
+                                                autocomplete="off"
+                                                required
+                                            >
+                                            <label for="borongan-deadline-{{ $item->id }}">Deadline</label>
+                                            <input
+                                                id="borongan-deadline-{{ $item->id }}"
+                                                type="date"
+                                                name="target_deadline"
+                                                value="{{ $boronganDefaultDeadline }}"
+                                                min="{{ $boronganToday }}"
+                                                data-factory-borongan-deadline
+                                                required
+                                            >
+                                            <p class="attendance-late" data-order-deadline-warning role="alert" hidden>
+                                                Deadline tugas melewati deadline Factory order. Tugas tetap dapat diberikan, tetapi akan ditandai terlambat.
+                                            </p>
+                                            <button type="submit" class="btn primary">Simpan tugas Borongan</button>
+                                        </form>
+                                    </details>
+                                @endif
+                                @if($canAssignHarian)
+                                    <details class="subcon-allocation-details">
+                                        <summary class="btn btn-secondary">Tugaskan Harian</summary>
+                                        <form
+                                            action="{{ route('admin.finishing-assignments.store') }}"
+                                            method="POST"
+                                            class="compact-form"
+                                        >
+                                            @csrf
+                                            <input type="hidden" name="order_item_id" value="{{ $item->id }}">
+                                            <input type="hidden" name="is_rework" value="0">
+                                            <label for="harian-employee-{{ $item->id }}">Karyawan Harian</label>
+                                            <select id="harian-employee-{{ $item->id }}" name="employee_id" required>
+                                                <option value="">Pilih karyawan</option>
+                                                @foreach($dailyEmployees as $dailyEmployee)
+                                                    <option value="{{ $dailyEmployee->id }}">{{ $dailyEmployee->full_name }}</option>
+                                                @endforeach
+                                            </select>
+                                            <label for="harian-quantity-{{ $item->id }}">Jumlah setel</label>
+                                            <input
+                                                id="harian-quantity-{{ $item->id }}"
+                                                type="number"
+                                                name="target_quantity"
+                                                min="1"
+                                                max="{{ $item->finishing_quantity_available }}"
+                                                value="{{ $item->finishing_quantity_available }}"
+                                                required
+                                            >
+                                            <button type="submit" class="btn primary">Simpan tugas Harian</button>
+                                        </form>
+                                    </details>
+                                @endif
                                 @if(! $factoryUser && $item->source === 'Stock')
                                     @foreach($item->services as $service)
                                         <form
@@ -450,7 +738,7 @@
                                         </form>
                                     @endforeach
                                 @endif
-                                @unless($factoryUser || $item->status === 'Dalam Perjalanan' || $item->source === 'Stock')
+                                @if($hasStatusSelect && ! $isCustomerShipping)
                                     <form
                                         id="update-order-product-{{ $item->id }}"
                                         action="{{ route('order-products.update', $item) }}"
@@ -461,7 +749,7 @@
                                         @method('PATCH')
                                         <button type="submit" class="btn primary product-save-button">Save</button>
                                     </form>
-                                @endunless
+                                @endif
                             </td>
                         </tr>
                         @if($stagnantItemId === $item->id)
@@ -539,4 +827,41 @@
 
         {{ $items->links() }}
     </section>
+    <script>
+        document.querySelectorAll('[data-subcon-allocation-form]').forEach((form) => {
+            const list = form.querySelector('[data-subcon-allocation-list]');
+            const addButton = form.querySelector('[data-add-subcon-allocation]');
+
+            addButton?.addEventListener('click', () => {
+                const firstRow = list.querySelector('[data-subcon-allocation-row]');
+                const row = firstRow.cloneNode(true);
+                const index = list.querySelectorAll('[data-subcon-allocation-row]').length;
+
+                row.querySelectorAll('[name]').forEach((field) => {
+                    field.name = field.name.replace(/\[\d+\]/, `[${index}]`);
+                    if (field.type === 'number' || field.type === 'text') {
+                        field.value = '';
+                    }
+                });
+                row.querySelector('[data-remove-subcon-allocation]')?.removeAttribute('hidden');
+                list.appendChild(row);
+            });
+
+            list.addEventListener('click', (event) => {
+                const removeButton = event.target.closest('[data-remove-subcon-allocation]');
+                if (! removeButton) {
+                    return;
+                }
+
+                if (list.querySelectorAll('[data-subcon-allocation-row]').length > 1) {
+                    removeButton.closest('[data-subcon-allocation-row]').remove();
+                    list.querySelectorAll('[data-subcon-allocation-row]').forEach((row, index) => {
+                        row.querySelectorAll('[name]').forEach((field) => {
+                            field.name = field.name.replace(/\[\d+\]/, `[${index}]`);
+                        });
+                    });
+                }
+            });
+        });
+    </script>
 @endsection

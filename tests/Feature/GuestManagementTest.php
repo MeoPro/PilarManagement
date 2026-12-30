@@ -135,6 +135,8 @@ test('new order form can autofill the selected guest source and phone', function
         ->assertSee('onchange="updateGuestPhone(this)"', false)
         ->assertSee('<option value="Returning Guest"></option>', false)
         ->assertSee("form.querySelector('[name=\"guest_address\"]')", false)
+        ->assertSee("activeGuestInput.closest('form').querySelector('[name=\"guest_address\"]')", false)
+        ->assertDontSee("activeGuestInput.closest('.row').querySelector('[name=\"guest_address\"]')", false)
         ->assertViewHas('guests', function ($guests) use ($guest): bool {
             $savedGuest = $guests->firstWhere('id', $guest->id);
 

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Category;
 use App\Models\Color;
 use App\Models\Employee;
+use App\Models\FactoryPerformanceSetting;
 use App\Models\Guest;
 use App\Models\GuestPhone;
 use App\Models\Order;
@@ -42,11 +43,17 @@ class OrderController extends Controller
         'Ready',
     ];
 
+    public function completed(Request $request)
+    {
+        return $this->index($request);
+    }
+
     public function index(Request $request)
     {
         $user = $request->user();
         $canManageSales = $user->isSalesWorkflow();
         $factoryWorkflow = $user->isFactoryWorkflow();
+        $completedOrdersView = $request->routeIs('completed-orders.index');
         $monthStart = now($user->timezone())->startOfMonth();
         $nextMonthStart = $monthStart->copy()->addMonth();
         $monthStartDate = $monthStart->toDateString();
@@ -55,9 +62,32 @@ class OrderController extends Controller
         $productionSearchItemStatuses = $factoryWorkflow ? $factoryItemStatuses : null;
         $search = trim((string) $request->query('search', ''));
         $orderType = (string) $request->query('order_type', '');
+        $validatedFilters = $completedOrdersView && $canManageSales
+            ? $request->validate([
+                'guest_source' => ['nullable', 'string', 'max:255'],
+            ])
+            : [];
+        $guestSource = trim((string) ($validatedFilters['guest_source'] ?? ''));
         $orderTypes = ['Bali', 'Luar Bali', 'Ekspor'];
-        $statusOptions = ['None', 'Proses Produksi', 'Finishing', 'Packing', 'Distribusi', 'Service', 'Selesai', 'Cancel'];
-        $statusFilter = (string) $request->query('status', '');
+        $guestSources = $completedOrdersView && $canManageSales
+            ? Order::query()
+                ->where('is_stock_order', false)
+                ->where('status', 'Selesai')
+                ->where('total_order', '>', 0)
+                ->whereColumn('paid_amount', '>=', 'total_order')
+                ->whereNotNull('guest_source')
+                ->where('guest_source', '!=', '')
+                ->distinct()
+                ->orderBy('guest_source')
+                ->pluck('guest_source')
+            : collect();
+        $statusOptions = ['None', 'Proses Produksi', 'Produksi', 'Finishing', 'Packing', 'Distribusi', 'Service', 'Selesai', 'Cancel'];
+        $statusFilter = $completedOrdersView
+            ? 'Selesai'
+            : (string) $request->query('status', '');
+        if (! $completedOrdersView && $statusFilter === 'Selesai') {
+            $statusFilter = '';
+        }
 
         if (! in_array($orderType, $orderTypes, true)) {
             $orderType = '';
@@ -126,30 +156,78 @@ class OrderController extends Controller
                             'factory_sale_price',
                             'factory_handover_at',
                             'factory_drawing_image',
+                            'factory_drawing_images',
                             'color',
                             'source',
                             'status',
                             'image',
+                            'stock_stage',
+                            'stock_review_status',
+                            'stock_confirmed_quantity',
+                            'stock_bali_quantity',
+                            'stock_factory_quantity',
                         )
                         ->withSum('activeSubcontractorAssignments as active_subcontracted_quantity', 'assigned_quantity')
                         ->withSum('activeSubcontractorAssignments as active_subcontractor_completed_quantity', 'qty_completed')
                         ->orderByRaw("CASE WHEN status = 'Distribusi' THEN 1 ELSE 0 END")
                         ->orderBy('id'),
+                    'items.catalogProduct:id,image',
                     'items.category',
                 ])
-            ->withCount('items')
+            ->withCount([
+                'items',
+                'items as pending_cancellation_items_count' => fn (Builder $query): Builder => $query->whereHas(
+                    'cancellationRequests',
+                    fn (Builder $cancellationQuery): Builder => $cancellationQuery->where('decision', 'pending'),
+                ),
+            ])
             ->withSum('items', 'qty')
-            ->withSum(['items as ready_units' => fn (Builder $query) => $query->where('status', 'Ready')], 'qty')
+            ->addSelect([
+                'ready_units' => OrderItem::query()
+                    ->selectRaw(
+                        "COALESCE(SUM(CASE WHEN status = 'Ready' THEN qty ELSE COALESCE(quality_good_quantity, 0) + COALESCE(quality_short_quantity, 0) END), 0)",
+                    )
+                    ->whereColumn('order_id', 'orders.id'),
+            ])
             ->when($search !== '', fn (Builder $query) => $canManageSales
                 ? $this->applySearch($query, $search)
                 : $this->applyProductionSearch($query, $search, $productionSearchItemStatuses))
             ->when($orderType !== '', fn (Builder $query) => $query->where('order_type', $orderType))
             ->when(
-                $statusFilter !== 'Selesai',
-                fn (Builder $query): Builder => $this->excludeArchivedCompletedOrders($query, $monthStartDate),
+                $completedOrdersView && $canManageSales && $guestSource !== '',
+                fn (Builder $query): Builder => $query->where('guest_source', $guestSource),
             )
-            ->when($statusFilter !== '', fn (Builder $query) => $query->where('status', $statusFilter))
-            ->orderByRaw('CASE WHEN status = ? THEN 1 ELSE 0 END', ['Selesai'])
+            ->when($completedOrdersView, function (Builder $query) use ($canManageSales): void {
+                $query->where('status', 'Selesai');
+
+                if ($canManageSales) {
+                    $query->where('total_order', '>', 0)
+                        ->whereColumn('paid_amount', '>=', 'total_order');
+                }
+            }, function (Builder $query) use ($canManageSales, $statusFilter): void {
+                $query->where(function (Builder $query) use ($canManageSales, $statusFilter): void {
+                    if ($statusFilter !== '') {
+                        $query->where('status', $statusFilter);
+
+                        return;
+                    }
+
+                    $query->where('status', '!=', 'Selesai');
+
+                    if ($canManageSales) {
+                        $query->orWhere(fn (Builder $query): Builder => $query
+                            ->where('status', 'Selesai')
+                            ->where(function (Builder $query): void {
+                                $query->where('total_order', '<=', 0)
+                                    ->orWhereColumn('paid_amount', '<', 'total_order');
+                            }));
+                    }
+                });
+            })
+            ->orderByRaw(
+                'CASE WHEN status = ? THEN 2 WHEN is_stock_order = ? THEN 1 ELSE 0 END',
+                ['Selesai', true],
+            )
             ->orderByRaw(
                 'CASE WHEN status NOT IN (?, ?) AND COALESCE(last_edit, updated_at, created_at) <= ? THEN 0 ELSE 1 END',
                 ['Selesai', 'Cancel', now()->subDays(7)],
@@ -188,6 +266,9 @@ class OrderController extends Controller
         }
 
         if ($canManageSales) {
+            $today = now($user->timezone())->startOfDay();
+            $timezone = $user->timezone();
+
             foreach ($orders as $order) {
                 $order->synchronizeProductionStatusFromItems($order->items);
                 $order->setAttribute(
@@ -198,14 +279,27 @@ class OrderController extends Controller
                     'has_pending_order_cancellation',
                     $this->hasPendingOrderCancellation($order),
                 );
+
+                if ($order->is_debt) {
+                    $paymentDueDate = $order->payment_due_at?->copy()
+                        ->setTimezone($timezone)
+                        ->startOfDay();
+                    $order->setAttribute('payment_due_date', $paymentDueDate);
+                    $order->setAttribute(
+                        'payment_due_days_remaining',
+                        $paymentDueDate === null
+                            ? null
+                            : (int) $today->diffInDays($paymentDueDate, false),
+                    );
+                }
             }
         }
 
         $orderStats = Order::query()
             ->when(! $factoryWorkflow, fn (Builder $query): Builder => $query->where('is_stock_order', false))
             ->selectRaw(
-                'SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS pending_orders, SUM(CASE WHEN status IN (?, ?, ?, ?, ?, ?) THEN 1 ELSE 0 END) AS active_orders, SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS completed_orders',
-                ['None', 'None', 'Proses Produksi', 'Finishing', 'Packing', 'Distribusi', 'Service', 'Selesai'],
+                'SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS pending_orders, SUM(CASE WHEN status IN (?, ?, ?, ?, ?, ?, ?) THEN 1 ELSE 0 END) AS active_orders, SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS completed_orders',
+                ['None', 'None', 'Proses Produksi', 'Produksi', 'Finishing', 'Packing', 'Distribusi', 'Service', 'Selesai'],
             )->first();
         $orderStats->total_orders = Order::query()
             ->when(! $factoryWorkflow, fn (Builder $query): Builder => $query->where('is_stock_order', false))
@@ -242,10 +336,21 @@ class OrderController extends Controller
                 fn (Builder $query) => $query->whereHas('items', fn (Builder $itemQuery) => $this->applyFactoryItemVisibility($itemQuery)),
             )
             ->when($orderType !== '', fn (Builder $query) => $query->where('order_type', $orderType));
-        $allOrdersCount = $this->excludeArchivedCompletedOrders(
-            clone $statusCountsQuery,
-            $monthStartDate,
-        )->count();
+        $allOrdersCount = (clone $statusCountsQuery)
+            ->where(function (Builder $query) use ($canManageSales): void {
+                $query->where('status', '!=', 'Selesai');
+
+                if ($canManageSales) {
+                    $query->orWhere(function (Builder $query): void {
+                        $query->where('status', 'Selesai')
+                            ->where(function (Builder $query): void {
+                                $query->where('total_order', '<=', 0)
+                                    ->orWhereColumn('paid_amount', '<', 'total_order');
+                            });
+                    });
+                }
+            })
+            ->count();
         $statusCounts = $statusCountsQuery
             ->selectRaw('status, COUNT(*) AS status_count')
             ->groupBy('status')
@@ -253,12 +358,12 @@ class OrderController extends Controller
         $statusTabs = [
             ['value' => '', 'label' => 'Semua', 'class' => 'all'],
             ['value' => 'None', 'label' => 'New', 'class' => 'pending'],
-            ['value' => 'Proses Produksi', 'label' => 'Produksi', 'class' => 'processing'],
+            ['value' => 'Proses Produksi', 'label' => 'Proses Produksi', 'class' => 'processing'],
+            ['value' => 'Produksi', 'label' => 'Produksi', 'class' => 'processing'],
             ['value' => 'Finishing', 'label' => 'Finishing', 'class' => 'finishing'],
             ['value' => 'Packing', 'label' => 'Packing', 'class' => 'packing'],
             ['value' => 'Distribusi', 'label' => 'Distribusi', 'class' => 'distribution'],
             ['value' => 'Service', 'label' => 'Service', 'class' => 'service'],
-            ['value' => 'Selesai', 'label' => 'Selesai', 'class' => 'completed'],
             ['value' => 'Cancel', 'label' => 'Batal', 'class' => 'cancelled'],
         ];
 
@@ -269,11 +374,14 @@ class OrderController extends Controller
             'sortOptions',
             'orderType',
             'orderTypes',
+            'guestSource',
+            'guestSources',
             'statusFilter',
             'statusOptions',
             'statusCounts',
             'allOrdersCount',
             'statusTabs',
+            'completedOrdersView',
             'orderStats',
             'canManageSales',
             'factoryWorkflow',
@@ -328,6 +436,80 @@ class OrderController extends Controller
 
             fclose($file);
         }, 'daftar-order.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    public function cancelStockOrder(Request $request, Order $order): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user->isFactoryWorkflow() && $user->canAccessMenu('order_products'), 403);
+
+        DB::transaction(function () use ($order, $user): void {
+            $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
+            if (! $lockedOrder->is_stock_order || $lockedOrder->status === 'Cancel') {
+                throw ValidationException::withMessages([
+                    'order' => 'Hanya order stok aktif yang dapat dibatalkan.',
+                ]);
+            }
+
+            foreach ($lockedOrder->items()->lockForUpdate()->get() as $item) {
+                $reservedQuantity = (int) $item->stock_reserved_quantity;
+                $quantity = (int) $item->stock_reserved_quantity > 0
+                    ? 0
+                    : (int) $item->stock_added_quantity;
+                if ($reservedQuantity > 0
+                    && (int) $item->borongan_finished_quantity === 0
+                    && (int) $item->packed_quantity === 0
+                    && (int) $item->factory_shipped_quantity === 0
+                    && $item->product_id !== null) {
+                    $rawStock = ProductStock::query()
+                        ->where('product_id', $item->product_id)
+                        ->where('business_unit', User::UNIT_FACTORY)
+                        ->where('stock_stage', ProductStock::STAGE_RAW)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($rawStock !== null) {
+                        $rawStock->increment('quantity', $reservedQuantity, ['updated_by_id' => $user->id]);
+                    } else {
+                        ProductStock::create([
+                            'product_id' => $item->product_id,
+                            'business_unit' => User::UNIT_FACTORY,
+                            'stock_stage' => ProductStock::STAGE_RAW,
+                            'quantity' => $reservedQuantity,
+                            'updated_by_id' => $user->id,
+                        ]);
+                    }
+                }
+                if ($quantity > 0 && $item->product_id !== null) {
+                    $stock = ProductStock::query()
+                        ->where('product_id', $item->product_id)
+                        ->where('business_unit', User::UNIT_FACTORY)
+                        ->where('stock_stage', $item->stock_stage)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($stock !== null) {
+                        $stock->update([
+                            'quantity' => max(0, (int) $stock->quantity - $quantity),
+                            'updated_by_id' => $user->id,
+                        ]);
+                    }
+                }
+
+                $item->update([
+                    'stock_added_quantity' => 0,
+                    'stock_reserved_quantity' => 0,
+                ]);
+            }
+
+            $lockedOrder->update(['status' => 'Cancel']);
+            $lockedOrder->events()->create([
+                'type' => 'stock_order_cancelled',
+                'title' => 'Order stok dibatalkan PF',
+                'description' => "Order stok {$lockedOrder->order_id} dibatalkan oleh PF.",
+                'occurred_at' => now(),
+            ]);
+        });
+
+        return back()->with('success', 'Order stok dibatalkan dan stok terkait dikurangi.');
     }
 
     public function create()
@@ -393,15 +575,9 @@ class OrderController extends Controller
                 }
                 $catalogProduct = Product::query()->lockForUpdate()->findOrFail($catalogProduct->id);
 
-                $imagePath = null;
-
-                if ($request->hasFile("items.$index.image")) {
-                    $imagePath = $request
-                        ->file("items.$index.image")
-                        ->store('orders/products', 'public');
-                } elseif ($catalogProduct !== null) {
-                    $imagePath = $this->copyCatalogImage($catalogProduct);
-                }
+                $imagePath = $catalogProduct !== null
+                    ? $this->copyCatalogImage($catalogProduct)
+                    : null;
 
                 $subtotal = $item['qty'] * $item['price'];
 
@@ -409,7 +585,19 @@ class OrderController extends Controller
 
                 $catalogProduct->update(['price' => $item['price']]);
 
-                $this->createOrderItemsForCatalogProduct($order, $item, $catalogProduct, $imagePath, $index);
+                $statusPhotos = $this->statusPhotosFromRequest($request, "items.$index");
+                $uploadedStatusImagePaths = $statusPhotos === []
+                    ? null
+                    : $this->storeStatusPhotos($statusPhotos);
+
+                $this->createOrderItemsForCatalogProduct(
+                    $order,
+                    $item,
+                    $catalogProduct,
+                    $imagePath,
+                    $index,
+                    $uploadedStatusImagePaths,
+                );
             }
 
             $order->update([
@@ -440,6 +628,9 @@ class OrderController extends Controller
         abort_if($order->is_stock_order && ! $factoryWorkflow, 404);
         $canAssignSubcontractors = $factoryWorkflow && $user->canAccessMenu('subcontractors');
         $canAssignPiecework = false;
+        $canRecordPieceworkPayroll = $factoryWorkflow && $user->canAccessMenu('order_products');
+        $canCompletePiecework = $canRecordPieceworkPayroll
+            || ($user->canAccessMenu('attendance') && $user->canAccessUnit(User::UNIT_FACTORY));
 
         if ($salesWorkflow) {
             $order->load([
@@ -469,16 +660,20 @@ class OrderController extends Controller
                 'id',
                 'order_id',
                 'product',
+                'sku',
                 'product_id',
                 'category_id',
                 'dimensions',
                 'qty',
                 'qty_completed',
+                'borongan_finished_quantity',
                 'factory_status',
                 'factory_sale_price',
                 'factory_handover_at',
                 'factory_drawing_image',
+                'factory_drawing_images',
                 'packed_quantity',
+                'factory_shipped_quantity',
                 'quality_good_quantity',
                 'quality_damaged_quantity',
                 'quality_short_quantity',
@@ -516,7 +711,7 @@ class OrderController extends Controller
                     ->orderByRaw("CASE WHEN status = 'Distribusi' THEN 1 ELSE 0 END")
                     ->orderBy('id'),
                 'items.category',
-                'items.catalogProduct:id,factory_mockup,factory_sale_price',
+                'items.catalogProduct:id,image,factory_mockup,factory_sale_price',
                 'items.qualityEvents',
                 'items.cancellationRequests.requestedBy:id,name',
                 'items.cancellationRequests.decidedBy:id,name',
@@ -534,8 +729,15 @@ class OrderController extends Controller
         }
 
         $subcontractors = $canAssignSubcontractors
-            ? Subcontractor::query()->where('is_active', true)->orderBy('name')->get(['id', 'name'])
+            ? Subcontractor::query()
+                ->withActiveCapacity()
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get(['id', 'name', 'employee_count'])
             : collect();
+        $monthlyCapacityPerEmployee = $canAssignSubcontractors
+            ? FactoryPerformanceSetting::current()->monthly_capacity_per_employee
+            : 0;
         $factoryEmployees = $canAssignPiecework
             ? Employee::query()
                 ->where('business_unit', User::UNIT_FACTORY)
@@ -562,7 +764,8 @@ class OrderController extends Controller
                     $stockFactoryReady = $item->source !== 'Stock'
                         || ((int) $item->quality_unchecked_quantity === 0
                             && (int) $item->service_quantity === 0
-                            && (int) $item->packed_quantity === 0);
+                            && (int) $item->packed_quantity === 0
+                            && (int) $item->factory_shipped_quantity === 0);
 
                     return [
                         'item' => $item,
@@ -589,7 +792,7 @@ class OrderController extends Controller
                 'items.activeSubcontractorAssignments.subcontractor',
             ]);
             if ($user->isOwner()) {
-                $order->load('items.catalogProduct:id,factory_sale_price');
+                $order->load('items.catalogProduct:id,image,factory_mockup,factory_sale_price');
             }
         }
 
@@ -615,6 +818,8 @@ class OrderController extends Controller
             'canAssignSubcontractors',
             'hasEmployeePieceworkAssignments',
             'canAssignPiecework',
+            'canRecordPieceworkPayroll',
+            'canCompletePiecework',
             'productStatusCounts',
             'canRequestOrderCancellation',
             'hasPendingOrderCancellation',
@@ -622,6 +827,7 @@ class OrderController extends Controller
             'factoryEmployees',
             'pieceworkAssignableItems',
             'subcontractors',
+            'monthlyCapacityPerEmployee',
         ));
     }
 
@@ -681,6 +887,13 @@ class OrderController extends Controller
 
                 if ($previousStatus === 'None' && $nextStatus === 'None' && $statusPhotos !== []) {
                     $nextStatus = 'Produksi';
+                }
+
+                if ($nextStatus === 'Produksi'
+                    && (float) $order->paid_percentage < 10) {
+                    throw ValidationException::withMessages([
+                        "items.{$itemIndex}.status" => 'DP minimal 10% untuk mulai produksi.',
+                    ]);
                 }
 
                 if (
@@ -812,6 +1025,12 @@ class OrderController extends Controller
 
         DB::transaction(function () use ($request, $validated, $order, $catalogProducts, &$factoryDrawingPathsToDelete) {
             $order = Order::query()->lockForUpdate()->findOrFail($order->id);
+            if ($order->items()->whereHas('cancellationRequests', fn (Builder $query): Builder => $query->where('decision', 'pending'))->exists()) {
+                throw ValidationException::withMessages([
+                    'order' => 'Order memiliki permintaan cancel yang menunggu keputusan PF. Tahan perubahan sampai keputusan disimpan.',
+                ]);
+            }
+
             $guest = $this->resolveGuest($validated);
             $guest->update(['guest_source' => $validated['guest_source']]);
 
@@ -849,6 +1068,10 @@ class OrderController extends Controller
                     $query->where('qty_completed', '>', 0)
                         ->orWhereIn('status', ['Produksi', 'Proses Kirim', 'Distribusi', 'Finishing', 'Dalam Perjalanan', 'Packing', 'Ready'])
                         ->orWhereIn('factory_status', ['Produksi', 'Proses Kirim', 'Distribusi', 'Finishing', 'Packing', 'Ready'])
+                        ->orWhereIn('stock_review_status', [
+                            OrderItem::STOCK_REVIEW_PENDING_FACTORY,
+                            OrderItem::STOCK_REVIEW_PENDING_BALI,
+                        ])
                         ->orWhereHas('activeSubcontractorAssignments')
                         ->orWhereHas('services');
                 })
@@ -858,7 +1081,7 @@ class OrderController extends Controller
 
             if ($completedItemWouldBeRemoved) {
                 throw ValidationException::withMessages([
-                    'items' => 'Produk yang sudah memiliki progres tidak dapat dihapus dari order.',
+                    'items' => 'Produk yang sudah memiliki progres atau pemeriksaan Stock yang belum selesai tidak dapat dihapus dari order.',
                 ]);
             }
 
@@ -869,12 +1092,17 @@ class OrderController extends Controller
                 }
 
                 $previousItem = $previousItems->get((int) $submittedItem['id']);
-                if (! $previousItem || (
-                    ! in_array($previousItem->status, $lockedStatuses, true)
+                $pendingStockReview = $previousItem?->source === 'Stock'
+                    && in_array($previousItem->stock_review_status, [
+                        OrderItem::STOCK_REVIEW_PENDING_FACTORY,
+                        OrderItem::STOCK_REVIEW_PENDING_BALI,
+                    ], true);
+
+                if (! $previousItem || (! $pendingStockReview
+                    && ! in_array($previousItem->status, $lockedStatuses, true)
                     && ! in_array($previousItem->factory_status, $lockedStatuses, true)
                     && (int) $previousItem->qty_completed === 0
-                    && $previousItem->services->isEmpty()
-                )) {
+                    && $previousItem->services->isEmpty())) {
                     continue;
                 }
 
@@ -894,11 +1122,18 @@ class OrderController extends Controller
                     'image' => $request->hasFile("items.{$index}.image"),
                     'status_images' => $this->statusPhotosFromRequest($request, "items.{$index}") !== [],
                 ];
+                if ($pendingStockReview) {
+                    $changedFields['stock_stage'] = ($submittedItem['stock_stage'] ?? $previousItem->stock_stage) !== $previousItem->stock_stage;
+                    $changedFields['sku'] = array_key_exists('sku', $submittedItem)
+                        && $submittedItem['sku'] !== $previousItem->sku;
+                }
                 $changedField = array_search(true, $changedFields, true);
 
                 if ($changedField !== false) {
                     throw ValidationException::withMessages([
-                        "items.{$index}.{$changedField}" => 'Produk tidak dapat diubah setelah masuk Produksi.',
+                        "items.{$index}.{$changedField}" => $pendingStockReview
+                            ? 'Produk Stock tidak dapat diubah selama pemeriksaan PF/PB masih berlangsung.'
+                            : 'Produk tidak dapat diubah setelah masuk Produksi.',
                     ]);
                 }
             }
@@ -977,7 +1212,7 @@ class OrderController extends Controller
                     $item['dimensions'] = $previousItem?->dimensions;
                 }
 
-                $catalogProduct = $this->resolveCatalogProduct($item, $index, $catalogProducts);
+                $catalogProduct = $this->resolveCatalogProduct($item, $index, $catalogProducts, $previousItem);
                 if (blank($item['dimensions'] ?? null)) {
                     $item['dimensions'] = $catalogProduct?->dimensions;
                 }
@@ -995,6 +1230,17 @@ class OrderController extends Controller
                 if ($itemId) {
 
                     $orderItem = $order->items()->findOrFail($itemId);
+                    if (
+                        $orderItem->source === 'Stock'
+                        && in_array($orderItem->stock_review_status, [
+                            OrderItem::STOCK_REVIEW_PENDING_FACTORY,
+                            OrderItem::STOCK_REVIEW_PENDING_BALI,
+                        ], true)
+                    ) {
+                        $existingItemIds[] = $orderItem->id;
+
+                        continue;
+                    }
                     $isLockedProduct = $previousItem !== null && (
                         in_array($previousItem->status, $lockedStatuses, true)
                         || in_array($previousItem->factory_status, $lockedStatuses, true)
@@ -1010,6 +1256,13 @@ class OrderController extends Controller
                     $reworkComment = trim((string) ($item['comment'] ?? ''));
                     $isReturningToProduction = $previousItem?->status === 'Distribusi'
                         && $item['status'] === 'Produksi';
+
+                    if ($item['status'] === 'Produksi'
+                        && (float) $order->paid_percentage < 10) {
+                        throw ValidationException::withMessages([
+                            "items.$index.status" => 'DP minimal 10% untuk mulai produksi.',
+                        ]);
+                    }
 
                     if ($isReturningToProduction && $reworkComment === '') {
                         throw ValidationException::withMessages([
@@ -1057,7 +1310,8 @@ class OrderController extends Controller
                     $imagePath = $orderItem->image;
                     $catalogProductChanged = (int) ($orderItem->product_id ?? 0) !== (int) ($catalogProduct?->id ?? 0);
                     $factoryDrawingPath = $orderItem->factory_drawing_image;
-                    $factorySalePrice = $orderItem->factory_sale_price;
+                    $factoryDrawingImages = $orderItem->factory_drawing_image_paths;
+                    $factorySalePrice = $orderItem->factory_sale_price ?? $catalogProduct?->factory_sale_price;
                     $factoryStatus = $orderItem->factory_status;
 
                     if ($request->hasFile("items.$index.image")) {
@@ -1089,12 +1343,11 @@ class OrderController extends Controller
                         $statusImagePaths = [];
                     }
                     if ($catalogProductChanged) {
-                        if ($factoryDrawingPath !== null) {
-                            $factoryDrawingPathsToDelete[] = $factoryDrawingPath;
-                        }
+                        array_push($factoryDrawingPathsToDelete, ...$factoryDrawingImages);
 
                         $factoryData = $this->factoryCatalogData($catalogProduct, $item['source']);
                         $factoryDrawingPath = $factoryData['factory_drawing_image'];
+                        $factoryDrawingImages = $factoryData['factory_drawing_images'];
                         $factorySalePrice = $factoryData['factory_sale_price'];
                         $factoryStatus = $factoryData['factory_status'];
                     }
@@ -1113,6 +1366,31 @@ class OrderController extends Controller
                         : $item['status'];
                     if ($item['source'] === 'Stock' && $itemStatus === 'None') {
                         $itemStatus = 'Distribusi';
+                    }
+                    $factoryStatusForUpdate = $factoryStatus;
+                    if (! $hasActiveSubcontractorAssignments) {
+                        $hasRequiredFactoryData = $factoryDrawingImages !== []
+                            && $factorySalePrice !== null;
+                        $hasFactoryWorkStarted = (int) $orderItem->qty_completed > 0
+                            || (int) $orderItem->packed_quantity > 0
+                            || (int) $orderItem->factory_shipped_quantity > 0
+                            || $orderItem->factory_handover_at !== null;
+                        if ($item['source'] === 'Stock' && $itemStatus === 'Distribusi') {
+                            $factoryStatusForUpdate = 'None';
+                        } elseif ($item['source'] !== 'Stock'
+                            && $hasRequiredFactoryData
+                            && in_array($factoryStatus, ['None', 'Siap Produksi'], true)) {
+                            $factoryStatusForUpdate = 'Siap Produksi';
+                        } elseif ($item['source'] !== 'Stock'
+                            && ! $hasRequiredFactoryData
+                            && ! $hasFactoryWorkStarted
+                            && in_array($factoryStatus, ['Produksi', 'Siap Produksi'], true)) {
+                            $factoryStatusForUpdate = 'None';
+                        } elseif ($item['source'] !== 'Stock' && $itemStatus === 'Produksi') {
+                            $factoryStatusForUpdate = $factoryStatus;
+                        } else {
+                            $factoryStatusForUpdate = $itemStatus;
+                        }
                     }
                     if (
                         $statusPhotos !== []
@@ -1148,18 +1426,13 @@ class OrderController extends Controller
                         'status' => $hasActiveSubcontractorAssignments ? $orderItem->status : $itemStatus,
                         'factory_status' => $hasActiveSubcontractorAssignments
                             ? ($itemStatus === 'Ready' ? 'Ready' : $orderItem->factory_status)
-                            : ($catalogProductChanged
-                                ? $factoryStatus
-                                : ($item['source'] === 'Stock' && $itemStatus === 'Distribusi'
-                                ? 'None'
-                                : ($itemStatus === 'Produksi' && blank($orderItem->factory_drawing_image)
-                                    ? 'None'
-                                    : $itemStatus))),
+                            : $factoryStatusForUpdate,
                         'qty_completed' => $completedQuantity,
                         'image' => $imagePath,
                         'status_image' => $statusImagePath,
                         'status_images' => $statusImagePaths ?: null,
                         'factory_drawing_image' => $factoryDrawingPath,
+                        'factory_drawing_images' => $factoryDrawingImages ?: null,
                         'factory_sale_price' => $factorySalePrice,
                     ]);
                     if ($hasActiveSubcontractorAssignments && $item['status'] === 'Ready') {
@@ -1204,12 +1477,18 @@ class OrderController extends Controller
                         $imagePath = $this->copyCatalogImage($catalogProduct);
                     }
 
+                    $statusPhotos = $this->statusPhotosFromRequest($request, "items.$index");
+                    $uploadedStatusImagePaths = $statusPhotos === []
+                        ? null
+                        : $this->storeStatusPhotos($statusPhotos);
+
                     $createdItems = $this->createOrderItemsForCatalogProduct(
                         $order,
                         $item,
                         $catalogProduct,
                         $imagePath,
                         $index,
+                        $uploadedStatusImagePaths,
                     );
                     $hasNewFactoryWorkItems = $hasNewFactoryWorkItems
                         || collect($createdItems)->contains(fn (OrderItem $createdItem): bool => $createdItem->source !== 'Stock');
@@ -1238,9 +1517,7 @@ class OrderController extends Controller
                     Storage::disk('public')->delete($item->image);
                 }
                 $this->deleteStatusImages($item->status_evidence_images);
-                if ($item->factory_drawing_image !== null) {
-                    $factoryDrawingPathsToDelete[] = $item->factory_drawing_image;
-                }
+                array_push($factoryDrawingPathsToDelete, ...$item->factory_drawing_image_paths);
 
                 $item->delete();
             }
@@ -1500,20 +1777,16 @@ class OrderController extends Controller
                 'max:2000',
             ],
 
-            'items.*.image' => [
-                'nullable',
-                'image',
-                'max:5120',
-            ],
+            'items.*.image' => $order === null
+                ? ['prohibited']
+                : ['nullable', 'image', 'max:5120'],
             'items.*.status_image' => $order === null
                 ? ['prohibited']
                 : ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'items.*.status_images' => $order === null
                 ? ['prohibited']
                 : ['nullable', 'array', 'min:1', 'max:10'],
-            'items.*.status_images.*' => $order === null
-                ? ['prohibited']
-                : ['image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'items.*.status_images.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
         ], [
             'order_id.unique' => 'SPK sudah digunakan.',
         ]);
@@ -1532,15 +1805,16 @@ class OrderController extends Controller
         }
         unset($validated['guest_source_custom']);
 
-        $existingStatuses = collect();
+        $existingItems = collect();
         if ($order !== null) {
             $itemIds = collect($validated['items'])
                 ->pluck('id')
                 ->filter()
                 ->map(fn ($itemId): int => (int) $itemId);
-            $existingStatuses = $order->items()
+            $existingItems = $order->items()
                 ->whereIn('id', $itemIds)
-                ->pluck('status', 'id');
+                ->get(['id', 'status', 'status_image', 'status_images'])
+                ->keyBy('id');
         }
 
         foreach ($validated['items'] as $index => $item) {
@@ -1555,18 +1829,11 @@ class OrderController extends Controller
                     ]);
                 }
 
-                if ($this->statusPhotosFromRequest($request, "items.$index") !== []) {
-                    throw ValidationException::withMessages([
-                        "items.{$index}.status_images" => 'Simpan produk terlebih dahulu sebelum mengunggah mockup.',
-                    ]);
-                }
-
                 continue;
             }
 
-            $previousStatus = isset($item['id'])
-                ? $existingStatuses->get((int) $item['id'])
-                : null;
+            $existingItem = isset($item['id']) ? $existingItems->get((int) $item['id']) : null;
+            $previousStatus = $existingItem?->status;
 
             if (($previousStatus === null || $previousStatus === 'None')
                 && ! in_array($item['status'], ['None', 'Produksi'], true)) {
@@ -1575,10 +1842,19 @@ class OrderController extends Controller
                 ]);
             }
 
+            if ($item['status'] === 'Produksi'
+                && $order !== null
+                && (float) $order->paid_percentage < 10) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.status" => 'DP minimal 10% untuk mulai produksi.',
+                ]);
+            }
+
             if (
                 in_array($item['status'], OrderItem::STATUSES_REQUIRING_PHOTO, true)
                 && $item['status'] !== $previousStatus
                 && $this->statusPhotosFromRequest($request, "items.$index") === []
+                && $existingItem?->status_evidence_images === []
             ) {
                 throw ValidationException::withMessages([
                     "items.{$index}.status_images" => 'Mockup produk wajib diunggah saat status diubah ke Produksi atau Distribusi.',
@@ -1854,7 +2130,7 @@ class OrderController extends Controller
     }
 
     /**
-     * @return list<array{id: int, name: string, sku: string|null, category_id: int|null, category_name: string|null, price: float, has_factory_sale_price: bool, stock_bali_quantity: int, stock_factory_quantity: int, stock_bali_raw_quantity: int, stock_bali_finished_quantity: int, stock_factory_raw_quantity: int, stock_factory_finished_quantity: int, dimensions: string|null, colors: list<string>, mockup_urls: list<string>, image_urls: list<?string>}>
+     * @return list<array{id: int, name: string, sku: string|null, category_id: int|null, category_name: string|null, price: float|null, has_factory_sale_price: bool, stock_bali_quantity: int, stock_factory_quantity: int, stock_bali_raw_quantity: int, stock_bali_finished_quantity: int, stock_factory_raw_quantity: int, stock_factory_finished_quantity: int, dimensions: string|null, colors: list<string>, mockup_urls: list<string>, image_urls: list<?string>}>
      */
     private function catalogProductOptions(): array
     {
@@ -1869,7 +2145,7 @@ class OrderController extends Controller
                 'sku' => $product->sku,
                 'category_id' => $product->category_id,
                 'category_name' => $product->category?->name,
-                'price' => (float) $product->price,
+                'price' => $product->price !== null ? (float) $product->price : null,
                 'has_factory_sale_price' => $product->factory_sale_price !== null,
                 'stock_bali_quantity' => (int) $product->stockBalances->where('business_unit', User::UNIT_BALI)->sum('quantity'),
                 'stock_factory_quantity' => (int) $product->stockBalances->where('business_unit', User::UNIT_FACTORY)->sum('quantity'),
@@ -1929,8 +2205,12 @@ class OrderController extends Controller
      * @param  array<string, mixed>  $item
      * @param  EloquentCollection<int, Product>  $catalogProducts
      */
-    private function resolveCatalogProduct(array $item, int|string $index, EloquentCollection $catalogProducts): ?Product
-    {
+    private function resolveCatalogProduct(
+        array $item,
+        int|string $index,
+        EloquentCollection $catalogProducts,
+        ?OrderItem $previousItem = null,
+    ): ?Product {
         $productName = mb_strtolower(trim($item['product']));
         $matchingProducts = $catalogProducts->filter(
             fn (Product $product): bool => mb_strtolower($product->name) === $productName,
@@ -1975,6 +2255,14 @@ class OrderController extends Controller
             return $catalogProduct;
         }
 
+        $previousDimensions = $previousItem?->dimensions ?? $catalogProduct->dimensions;
+        if ($requestedDimensions !== null && $previousDimensions !== $requestedDimensions) {
+            $variant = $this->createCatalogProduct($item);
+            $catalogProducts->put($variant->id, $variant);
+
+            return $variant;
+        }
+
         $variant = $this->createCatalogVariant($catalogProduct, $item, $requestedColor);
         $catalogProducts->put($variant->id, $variant);
 
@@ -2017,7 +2305,7 @@ class OrderController extends Controller
                 ? Product::normalizeDimensions((string) $item['dimensions'])
                 : $catalogProduct->dimensions,
             'colors' => $color === '' ? ($catalogProduct->colors ?? []) : [$color],
-            'image' => $this->duplicateCatalogAsset($catalogProduct->image),
+            'image' => null,
             'mockup' => $variantMockups[0] ?? null,
             'mockups' => $variantMockups,
             'factory_mockup' => $this->duplicateCatalogAsset($catalogProduct->factory_mockup),
@@ -2124,9 +2412,9 @@ class OrderController extends Controller
     }
 
     /**
-     * @return array{factory_drawing_image: ?string, factory_sale_price: ?string, factory_status: string}
+     * @return array{factory_drawing_image: ?string, factory_drawing_images: list<string>, factory_sale_price: ?string, factory_status: string}
      */
-    private function factoryCatalogData(?Product $product, string $source, bool $hasPbMockup = false): array
+    private function factoryCatalogData(?Product $product, string $source): array
     {
         $factoryDrawingPath = $product instanceof Product && filled($product->factory_mockup)
             ? $this->copyCatalogAsset(
@@ -2138,12 +2426,13 @@ class OrderController extends Controller
         $factorySalePrice = $product?->factory_sale_price;
         $factoryStatus = $source === 'Stock'
             ? 'None'
-            : ($hasPbMockup && filled($factoryDrawingPath) && $factorySalePrice !== null
+            : (filled($factoryDrawingPath) && $factorySalePrice !== null
                 ? 'Siap Produksi'
                 : 'None');
 
         return [
             'factory_drawing_image' => $factoryDrawingPath,
+            'factory_drawing_images' => $factoryDrawingPath !== null ? [$factoryDrawingPath] : [],
             'factory_sale_price' => $factorySalePrice,
             'factory_status' => $factoryStatus,
         ];
@@ -2152,7 +2441,7 @@ class OrderController extends Controller
     /**
      * @return array{bali: int, factory: int, quantity: int}|null
      */
-    private function reserveProductStock(Product $product, int $quantity, string $stage, int|string $index): ?array
+    private function availableProductStock(Product $product, string $stage, int|string $index): ?array
     {
         $balances = ProductStock::query()
             ->where('product_id', $product->id)
@@ -2165,7 +2454,7 @@ class OrderController extends Controller
         $baliAvailable = (int) ($balances->get(User::UNIT_BALI)?->quantity ?? 0);
         $factoryAvailable = (int) ($balances->get(User::UNIT_FACTORY)?->quantity ?? 0);
 
-        $stockQuantity = min($baliAvailable + $factoryAvailable, $quantity);
+        $stockQuantity = $baliAvailable + $factoryAvailable;
 
         if ($stockQuantity === 0) {
             return null;
@@ -2177,25 +2466,16 @@ class OrderController extends Controller
             ]);
         }
 
-        $baliQuantity = min($baliAvailable, $stockQuantity);
-        $factoryQuantity = $stockQuantity - $baliQuantity;
-
-        if ($baliQuantity > 0) {
-            $balances->get(User::UNIT_BALI)->decrement('quantity', $baliQuantity);
-        }
-        if ($factoryQuantity > 0) {
-            $balances->get(User::UNIT_FACTORY)->decrement('quantity', $factoryQuantity);
-        }
-
         return [
-            'bali' => $baliQuantity,
-            'factory' => $factoryQuantity,
+            'bali' => $baliAvailable,
+            'factory' => $factoryAvailable,
             'quantity' => $stockQuantity,
         ];
     }
 
     /**
      * @param  array<string, mixed>  $item
+     * @param  list<string>|null  $uploadedStatusImagePaths
      * @return list<OrderItem>
      */
     private function createOrderItemsForCatalogProduct(
@@ -2204,21 +2484,21 @@ class OrderController extends Controller
         Product $catalogProduct,
         ?string $imagePath,
         int|string $index,
+        ?array $uploadedStatusImagePaths = null,
     ): array {
         $stockStage = $item['stock_stage'] ?? ProductStock::STAGE_FINISHED;
-        $stockAllocation = $item['source'] === 'Stock'
-            ? $this->reserveProductStock($catalogProduct, (int) $item['qty'], $stockStage, $index)
+        $availableStock = $item['source'] === 'Stock'
+            ? $this->availableProductStock($catalogProduct, $stockStage, $index)
             : null;
-        if ($item['source'] === 'Stock' && $stockAllocation === null) {
+        if ($item['source'] === 'Stock' && $availableStock === null) {
             throw ValidationException::withMessages([
                 "items.{$index}.source" => 'Stok produk sudah habis. Pilih sumber Order untuk jumlah ini.',
             ]);
         }
-        $stockQuantity = (int) ($stockAllocation['quantity'] ?? 0);
-        $productionQuantity = (int) $item['qty'] - $stockQuantity;
-        $statusImagePaths = $catalogProduct->mockupPaths() !== []
-            ? $this->copyCatalogMockups($catalogProduct)
-            : [];
+        $statusImagePaths = $uploadedStatusImagePaths
+            ?? ($catalogProduct->mockupPaths() !== []
+                ? $this->copyCatalogMockups($catalogProduct)
+                : []);
         $baseAttributes = [
             'product' => $item['product'],
             'product_id' => $catalogProduct->id,
@@ -2231,59 +2511,44 @@ class OrderController extends Controller
             'status_image' => $statusImagePaths[0] ?? null,
             'status_images' => $statusImagePaths ?: null,
         ];
-        $createdItems = [];
 
-        if ($stockQuantity > 0) {
+        if ($item['source'] === 'Stock') {
             $factoryData = $this->factoryCatalogData($catalogProduct, 'Stock');
-            $createdItems[] = $order->items()->create(array_merge($baseAttributes, [
-                'qty' => $stockQuantity,
+
+            return [$order->items()->create(array_merge($baseAttributes, [
+                'qty' => (int) $item['qty'],
                 'source' => 'Stock',
                 'stock_stage' => $stockStage,
-                'status' => 'Distribusi',
+                'stock_review_status' => OrderItem::STOCK_REVIEW_PENDING_FACTORY,
+                'stock_confirmed_quantity' => 0,
+                'status' => 'None',
                 'factory_status' => $factoryData['factory_status'],
                 'factory_drawing_image' => $factoryData['factory_drawing_image'],
-                'factory_sale_price' => $factoryData['factory_sale_price'],
-                'factory_handover_at' => now(),
-                'stock_business_unit' => $this->stockLocation($stockAllocation),
-                'stock_bali_quantity' => $stockAllocation['bali'] ?? 0,
-                'stock_factory_quantity' => $stockAllocation['factory'] ?? 0,
-            ]));
-        }
-
-        if ($productionQuantity > 0) {
-            $factoryData = $this->factoryCatalogData($catalogProduct, 'Order', $statusImagePaths !== []);
-            $createdItems[] = $order->items()->create(array_merge($baseAttributes, [
-                'qty' => $productionQuantity,
-                'source' => 'Order',
-                'stock_stage' => ProductStock::STAGE_FINISHED,
-                'status' => $statusImagePaths !== [] ? 'Produksi' : 'None',
-                'factory_status' => $factoryData['factory_status'],
-                'factory_drawing_image' => $factoryData['factory_drawing_image'],
+                'factory_drawing_images' => $factoryData['factory_drawing_images'] ?: null,
                 'factory_sale_price' => $factoryData['factory_sale_price'],
                 'factory_handover_at' => null,
                 'stock_business_unit' => null,
                 'stock_bali_quantity' => 0,
                 'stock_factory_quantity' => 0,
-            ]));
+            ]))];
         }
 
-        return $createdItems;
-    }
+        $factoryData = $this->factoryCatalogData($catalogProduct, 'Order');
 
-    /**
-     * @param  array{bali: int, factory: int}|null  $stockAllocation
-     */
-    private function stockLocation(?array $stockAllocation): ?string
-    {
-        if ($stockAllocation === null) {
-            return null;
-        }
-
-        if ($stockAllocation['bali'] > 0 && $stockAllocation['factory'] > 0) {
-            return 'mixed';
-        }
-
-        return $stockAllocation['factory'] > 0 ? User::UNIT_FACTORY : User::UNIT_BALI;
+        return [$order->items()->create(array_merge($baseAttributes, [
+            'qty' => (int) $item['qty'],
+            'source' => 'Order',
+            'stock_stage' => ProductStock::STAGE_FINISHED,
+            'status' => $statusImagePaths !== [] ? 'Produksi' : 'None',
+            'factory_status' => $factoryData['factory_status'],
+            'factory_drawing_image' => $factoryData['factory_drawing_image'],
+            'factory_drawing_images' => $factoryData['factory_drawing_images'] ?: null,
+            'factory_sale_price' => $factoryData['factory_sale_price'],
+            'factory_handover_at' => null,
+            'stock_business_unit' => null,
+            'stock_bali_quantity' => 0,
+            'stock_factory_quantity' => 0,
+        ]))];
     }
 
     private function copyCatalogAsset(?string $catalogAssetPath, string $missingMessage, string $copyErrorMessage): ?string
@@ -2395,30 +2660,20 @@ class OrderController extends Controller
     {
         return $query->where(function (Builder $query): void {
             $query->whereIn('factory_status', self::FACTORY_ORDER_ITEM_STATUSES)
+                ->orWhere(function (Builder $stockReviewQuery): void {
+                    $stockReviewQuery->where('source', 'Stock')
+                        ->where('stock_review_status', OrderItem::STOCK_REVIEW_PENDING_FACTORY);
+                })
                 ->orWhere(function (Builder $query): void {
-                    $query->where(function (Builder $workQuery): void {
-                        $workQuery->where(function (Builder $nonStockQuery): void {
-                            $nonStockQuery->where('source', '!=', 'Stock')
-                                ->where('status', 'Produksi');
-                        })->orWhere(function (Builder $stockQuery): void {
-                            $stockQuery->where('source', 'Stock')
-                                ->where('quality_damaged_quantity', '>', 0)
-                                ->whereIn('status', ['Distribusi', 'Produksi']);
-                        });
-                    })->where(function (Builder $drawingQuery): void {
-                        $drawingQuery->whereNull('factory_drawing_image')
-                            ->orWhere('factory_drawing_image', '');
-                    });
+                    $query->where('source', '!=', 'Stock')
+                        ->where('status', 'Produksi')
+                        ->where('factory_status', 'None');
+                })
+                ->orWhere(function (Builder $stockQuery): void {
+                    $stockQuery->where('source', 'Stock')
+                        ->where('quality_damaged_quantity', '>', 0)
+                        ->whereIn('status', ['Distribusi', 'Produksi']);
                 });
-        });
-    }
-
-    private function excludeArchivedCompletedOrders(Builder $query, string $monthStartDate): Builder
-    {
-        return $query->where(function (Builder $query) use ($monthStartDate): void {
-            $query->where('status', '!=', 'Selesai')
-                ->orWhereColumn('paid_amount', '<', 'total_order')
-                ->orWhereDate('created_at', '>=', $monthStartDate);
         });
     }
 

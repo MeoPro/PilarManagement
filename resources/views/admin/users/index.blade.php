@@ -31,7 +31,7 @@
             <tbody>
                 @forelse($admins as $admin)
                     <tr>
-                        <td>{{ $admin->name }}</td>
+                        <td><a href="{{ route('admin.users.show', $admin) }}">{{ $admin->name }}</a></td>
                         <td>{{ $admin->email }}</td>
                         <td>{{ $admin->workspaceName() }}</td>
                         <td>

@@ -22,6 +22,7 @@ class SubcontractorFactory extends Factory
             'phone' => fake()->phoneNumber(),
             'email' => fake()->safeEmail(),
             'address' => fake()->address(),
+            'employee_count' => 10,
             'is_active' => true,
         ];
     }

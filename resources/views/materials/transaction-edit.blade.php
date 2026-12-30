@@ -71,7 +71,7 @@
 
         <div>
             <label>Tanggal Transaksi</label>
-            <p>{{ $transaction->occurred_at->copy()->setTimezone($timezone)->format('d/m/Y H:i') }} {{ $timezoneLabel }}</p>
+            <p>{{ $transaction->occurred_at->copy()->setTimezone($timezone)->format('M d Y H:i') }} {{ $timezoneLabel }}</p>
         </div>
         <div>
             <label>Catatan</label>

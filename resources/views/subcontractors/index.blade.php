@@ -1,15 +1,15 @@
 @extends('layouts.admin')
 
-@section('title', 'Subkontraktor')
+@section('title', 'Subcon')
 
 @section('content')
     <div class="page-heading">
         <div>
             <p class="page-eyebrow">Pilar Factory</p>
-            <h1>Subkontraktor</h1>
+            <h1>Subcon</h1>
             <p>Pantau progres barang dan nilai pekerjaan berdasarkan kategori.</p>
         </div>
-        <a class="btn btn-primary" href="{{ route('subcontractors.create') }}">+ Tambah Subkontraktor</a>
+        <a class="btn btn-primary" href="{{ route('subcontractors.create') }}">+ Tambah Subcon</a>
     </div>
 
     @if(session('success'))
@@ -22,6 +22,8 @@
                 <tr>
                     <th>Nama</th>
                     <th>Kontak</th>
+                    <th>Jumlah karyawan</th>
+                    <th>Kapasitas Produksi / Bulan</th>
                     <th>Status</th>
                     <th>Keberhasilan Produk</th>
                     <th>Order Tuntas di Factory</th>
@@ -37,6 +39,12 @@
                         <td>
                             {{ $subcontractor->phone ?? '-' }}<br>
                             <small>{{ $subcontractor->email ?? '-' }}</small>
+                        </td>
+                        <td>{{ number_format($subcontractor->employee_count) }}</td>
+                        @php($capacityLimit = (int) $subcontractor->employee_count * (int) $monthlyCapacityPerEmployee)
+                        @php($capacityUsed = (int) round((float) $subcontractor->active_capacity))
+                        <td>
+                            Rp {{ number_format($capacityUsed, 0, ',', '.') }} / Rp {{ number_format($capacityLimit, 0, ',', '.') }}
                         </td>
                         <td>{{ $subcontractor->is_active ? 'Aktif' : 'Nonaktif' }}</td>
                         <td>{{ number_format($subcontractor->success_percentage, 1, ',', '.') }}%</td>
@@ -55,7 +63,7 @@
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="8">Belum ada data subkontraktor.</td></tr>
+                    <tr><td colspan="10">Belum ada data subcon.</td></tr>
                 @endforelse
             </tbody>
         </table>

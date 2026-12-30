@@ -7,7 +7,7 @@
         <div>
             <p class="page-eyebrow">Operasional / Pengeluaran</p>
             <h1>{{ $expense->description }}</h1>
-            <p>{{ $expense->business_unit === 'factory' ? 'Pilar Factory' : 'Pilar Bali' }} · {{ $expense->occurred_at->format('d/m/Y') }}</p>
+            <p>{{ $expense->business_unit === 'factory' ? 'Pilar Factory' : 'Pilar Bali' }} · {{ $expense->occurred_at->format('M d Y') }}</p>
         </div>
         <div class="order-list-header-actions">
             <a class="btn" href="{{ route('expenses.index') }}">Kembali</a>

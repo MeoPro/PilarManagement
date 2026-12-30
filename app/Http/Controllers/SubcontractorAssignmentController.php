@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\FactoryPerformanceSetting;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Subcontractor;
 use App\Models\SubcontractorAssignment;
+use App\Services\FactoryLaborBudget;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,17 +16,32 @@ use Illuminate\Validation\ValidationException;
 
 class SubcontractorAssignmentController extends Controller
 {
-    public function store(Request $request, OrderItem $orderItem): RedirectResponse
-    {
+    public function store(
+        Request $request,
+        OrderItem $orderItem,
+        FactoryLaborBudget $laborBudget,
+    ): RedirectResponse {
         abort_unless($request->user()->isFactoryWorkflow(), 403);
 
+        $this->normalizeAllocationPrices($request);
+        $this->normalizeUnitPrices($request);
+        $unitPrice = $request->input('unit_price');
+        if (is_string($unitPrice)) {
+            $request->merge([
+                'unit_price' => str_replace([',', ' '], ['', ''], $unitPrice),
+            ]);
+        }
         $validated = $request->validate([
             'subcontractor_id' => ['required', 'integer', 'exists:subcontractors,id'],
-            'quantity' => ['required', 'integer', 'min:1'],
+            'quantity' => ['nullable', 'integer', 'min:1'],
+            'unit_price' => ['nullable', 'numeric', 'min:0', 'max:9999999999999.99'],
             'target_deadline' => ['nullable', 'date'],
+            'allocations' => ['required_without:quantity', 'array', 'min:1'],
+            'allocations.*.quantity' => ['required_with:allocations', 'integer', 'min:1'],
+            'allocations.*.unit_price' => ['required_with:allocations', 'numeric', 'min:0', 'max:9999999999999.99'],
         ]);
 
-        DB::transaction(function () use ($request, $orderItem, $validated): void {
+        DB::transaction(function () use ($request, $orderItem, $validated, $laborBudget): void {
             $order = Order::query()->lockForUpdate()->findOrFail($orderItem->order_id);
             $item = OrderItem::query()->lockForUpdate()->findOrFail($orderItem->id);
 
@@ -57,7 +74,8 @@ class SubcontractorAssignmentController extends Controller
                     || ! in_array($item->factory_status, ['Siap Produksi', 'Produksi'], true)
                     || (int) $item->quality_unchecked_quantity > 0
                     || (int) $item->service_quantity > 0
-                    || (int) $item->packed_quantity > 0)) {
+                    || (int) $item->packed_quantity > 0
+                    || (int) $item->factory_shipped_quantity > 0)) {
                 throw ValidationException::withMessages([
                     'subcontractor_id' => 'Selesaikan pemeriksaan PB dan pastikan gambar kerja serta status Produksi PF tersedia sebelum alokasi.',
                 ]);
@@ -65,10 +83,10 @@ class SubcontractorAssignmentController extends Controller
 
             $this->validateSubcontractorProductRequirements($item);
 
-            $subcontractor = Subcontractor::query()->findOrFail($validated['subcontractor_id']);
+            $subcontractor = Subcontractor::query()->lockForUpdate()->findOrFail($validated['subcontractor_id']);
             if (! $subcontractor->is_active) {
                 throw ValidationException::withMessages([
-                    'subcontractor_id' => 'Subkontraktor nonaktif tidak dapat menerima pekerjaan baru.',
+                    'subcontractor_id' => 'Subcon nonaktif tidak dapat menerima pekerjaan baru.',
                 ]);
             }
 
@@ -79,33 +97,61 @@ class SubcontractorAssignmentController extends Controller
             }
 
             $availableQuantity = $item->factory_qty_remaining;
-            if ((int) $validated['quantity'] > $availableQuantity) {
+            $allocations = filled($request->input('allocations'))
+                ? $validated['allocations']
+                : [[
+                    'quantity' => (int) $validated['quantity'],
+                    'unit_price' => $validated['unit_price'] ?? null,
+                ]];
+            $allocatedQuantity = collect($allocations)->sum(fn (array $allocation): int => (int) $allocation['quantity']);
+            if ($allocatedQuantity > $availableQuantity) {
                 throw ValidationException::withMessages([
                     'quantity' => "Jumlah melebihi sisa pekerjaan Factory ({$availableQuantity}).",
                 ]);
             }
 
+            if (collect($allocations)->contains(fn (array $allocation): bool => $allocation['unit_price'] === null)) {
+                throw ValidationException::withMessages([
+                    'unit_price' => 'Harga per unit Subcon wajib diisi sebelum produk dialokasikan.',
+                ]);
+            }
+
+            $requestedCapacity = collect($allocations)->sum(
+                fn (array $allocation): float => (int) $allocation['quantity'] * (float) $allocation['unit_price'],
+            );
+            $this->validateSubcontractorCapacity($subcontractor, $requestedCapacity);
+            $laborBudget->ensureCanCommit(
+                $item,
+                $requestedCapacity,
+                'allocations',
+            );
+
             $previousStatus = $item->status;
-            $assignment = $item->subcontractorAssignments()->create([
-                'subcontractor_id' => $subcontractor->id,
-                'created_by_id' => $request->user()->id,
-                'assigned_quantity' => (int) $validated['quantity'],
-                'target_deadline' => $validated['target_deadline'] ?? $order->deadline,
-                'qty_completed' => 0,
-                'status' => 'Produksi',
-                'is_rework' => (int) $item->quality_damaged_quantity > 0,
-            ]);
+            foreach ($allocations as $allocation) {
+                $assignment = $item->subcontractorAssignments()->create([
+                    'subcontractor_id' => $subcontractor->id,
+                    'created_by_id' => $request->user()->id,
+                    'assigned_quantity' => (int) $allocation['quantity'],
+                    'unit_price' => $allocation['unit_price'] ?? null,
+                    'target_deadline' => $validated['target_deadline'] ?? $order->deadline,
+                    'qty_completed' => 0,
+                    'status' => 'Produksi',
+                    'is_rework' => (int) $item->quality_damaged_quantity > 0,
+                ]);
+                $order->events()->create([
+                    'order_item_id' => $item->id,
+                    'type' => 'item_subcontractor_assigned',
+                    'title' => 'Jumlah produk dialokasikan ke subcon',
+                    'description' => "{$order->order_id} - {$item->product}: {$assignment->assigned_quantity} unit"
+                        .($assignment->unit_price !== null ? ' @ Rp '.number_format((float) $assignment->unit_price, 0, ',', '.') : '')
+                        ." ke {$subcontractor->name}",
+                    'occurred_at' => now(),
+                ]);
+            }
             $item->update(['factory_status' => 'Produksi']);
             $item->synchronizeStatusFromWorkAllocations();
             $item->refresh();
             $order->update(['last_edit' => now()]);
-            $order->events()->create([
-                'order_item_id' => $item->id,
-                'type' => 'item_subcontractor_assigned',
-                'title' => 'Jumlah produk dialokasikan ke subcon',
-                'description' => "{$order->order_id} - {$item->product}: {$assignment->assigned_quantity} unit ke {$subcontractor->name}",
-                'occurred_at' => now(),
-            ]);
 
             if ($previousStatus !== $item->status) {
                 $this->recordItemStatusEvent($order, $item, $previousStatus, $item->status);
@@ -117,20 +163,26 @@ class SubcontractorAssignmentController extends Controller
         return back()->with('success', 'Jumlah produk berhasil dialokasikan ke subcon.');
     }
 
-    public function storeOrder(Request $request, Order $order): RedirectResponse
-    {
+    public function storeOrder(
+        Request $request,
+        Order $order,
+        FactoryLaborBudget $laborBudget,
+    ): RedirectResponse {
         abort_unless(
             $request->user()->isFactoryWorkflow()
                 && $request->user()->canAccessMenu('subcontractors'),
             403,
         );
 
+        $this->normalizeUnitPrices($request);
         $validated = $request->validate([
             'subcontractor_id' => ['required', 'integer', 'exists:subcontractors,id'],
+            'unit_prices' => ['nullable', 'array'],
+            'unit_prices.*' => ['required', 'numeric', 'min:0', 'max:9999999999999.99'],
             'target_deadline' => ['nullable', 'date'],
         ]);
 
-        DB::transaction(function () use ($request, $order, $validated): void {
+        DB::transaction(function () use ($request, $order, $validated, $laborBudget): void {
             $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
 
             if ($lockedOrder->status === 'Cancel') {
@@ -139,10 +191,10 @@ class SubcontractorAssignmentController extends Controller
                 ]);
             }
 
-            $subcontractor = Subcontractor::query()->findOrFail($validated['subcontractor_id']);
+            $subcontractor = Subcontractor::query()->lockForUpdate()->findOrFail($validated['subcontractor_id']);
             if (! $subcontractor->is_active) {
                 throw ValidationException::withMessages([
-                    'subcontractor_id' => 'Subkontraktor nonaktif tidak dapat menerima pekerjaan baru.',
+                    'subcontractor_id' => 'Subcon nonaktif tidak dapat menerima pekerjaan baru.',
                 ]);
             }
 
@@ -162,41 +214,75 @@ class SubcontractorAssignmentController extends Controller
                 ]);
             }
 
-            $createdAssignments = 0;
+            /** @var list<array{item: OrderItem, quantity: int, unit_price: float, is_rework: bool}> $pendingAssignments */
+            $pendingAssignments = [];
+            $requestedCapacity = 0.0;
+            $unitPrices = $validated['unit_prices'] ?? [];
             foreach ($items as $item) {
-                if (! in_array($item->factory_status, ['Siap Produksi', 'Produksi'], true)) {
-                    continue;
-                }
-
-                if ($item->source === 'Stock'
-                    && ((int) $item->quality_damaged_quantity === 0
-                        || blank($item->factory_drawing_image)
-                        || ! in_array($item->factory_status, ['Siap Produksi', 'Produksi'], true)
-                        || (int) $item->quality_unchecked_quantity > 0
-                        || (int) $item->service_quantity > 0
-                        || (int) $item->packed_quantity > 0)) {
-                    continue;
-                }
-
-                if (in_array($item->factory_status, ['Distribusi', 'Ready', 'Finishing', 'Packing'], true)) {
-                    continue;
-                }
-
                 $availableQuantity = $item->factory_qty_remaining;
                 if ($availableQuantity === 0) {
                     continue;
                 }
 
-                $this->validateSubcontractorProductRequirements($item);
+                if (! in_array($item->factory_status, ['Siap Produksi', 'Produksi'], true)) {
+                    throw ValidationException::withMessages([
+                        'subcontractor_id' => "Produk {$item->product} belum berstatus Siap Produksi atau Produksi sehingga sisa SPK tidak dapat dialokasikan penuh.",
+                    ]);
+                }
 
+                if ($item->source === 'Stock'
+                    && ((int) $item->quality_damaged_quantity === 0
+                        || blank($item->factory_drawing_image)
+                        || (int) $item->quality_unchecked_quantity > 0
+                        || (int) $item->service_quantity > 0
+                        || (int) $item->packed_quantity > 0
+                        || (int) $item->factory_shipped_quantity > 0)) {
+                    throw ValidationException::withMessages([
+                        'subcontractor_id' => "Selesaikan pemeriksaan PB untuk produk {$item->product} dan pastikan gambar kerja tersedia sebelum seluruh sisa SPK dialokasikan.",
+                    ]);
+                }
+
+                $this->validateSubcontractorProductRequirements($item);
+                if (! array_key_exists($item->id, $unitPrices)) {
+                    throw ValidationException::withMessages([
+                        'unit_prices' => "Masukkan harga per unit Subcon untuk produk {$item->product}.",
+                    ]);
+                }
+                $unitPrice = (float) $unitPrices[$item->id];
+                $laborBudget->ensureCanCommit(
+                    $item,
+                    $availableQuantity * $unitPrice,
+                    "unit_prices.{$item->id}",
+                );
+
+                $pendingAssignments[] = [
+                    'item' => $item,
+                    'quantity' => $availableQuantity,
+                    'unit_price' => $unitPrice,
+                    'is_rework' => (int) $item->quality_damaged_quantity > 0,
+                ];
+                $requestedCapacity += $availableQuantity * $unitPrice;
+            }
+
+            if ($pendingAssignments === []) {
+                throw ValidationException::withMessages([
+                    'subcontractor_id' => 'Tidak ada sisa produk Factory yang dapat dialokasikan ke subcon.',
+                ]);
+            }
+
+            $this->validateSubcontractorCapacity($subcontractor, $requestedCapacity);
+
+            foreach ($pendingAssignments as $pendingAssignment) {
+                $item = $pendingAssignment['item'];
                 $assignment = $item->subcontractorAssignments()->create([
                     'subcontractor_id' => $subcontractor->id,
                     'created_by_id' => $request->user()->id,
-                    'assigned_quantity' => $availableQuantity,
+                    'assigned_quantity' => $pendingAssignment['quantity'],
+                    'unit_price' => $pendingAssignment['unit_price'],
                     'target_deadline' => $validated['target_deadline'] ?? $lockedOrder->deadline,
                     'qty_completed' => 0,
                     'status' => 'Produksi',
-                    'is_rework' => (int) $item->quality_damaged_quantity > 0,
+                    'is_rework' => $pendingAssignment['is_rework'],
                 ]);
                 $item->update(['factory_status' => 'Produksi']);
                 $item->synchronizeStatusFromWorkAllocations();
@@ -204,15 +290,10 @@ class SubcontractorAssignmentController extends Controller
                     'order_item_id' => $item->id,
                     'type' => 'item_subcontractor_assigned',
                     'title' => 'Jumlah produk dialokasikan ke subcon',
-                    'description' => "{$lockedOrder->order_id} - {$item->product}: {$assignment->assigned_quantity} unit ke {$subcontractor->name}",
+                    'description' => "{$lockedOrder->order_id} - {$item->product}: {$assignment->assigned_quantity} unit"
+                        .' @ Rp '.number_format((float) $assignment->unit_price, 0, ',', '.')
+                        ." ke {$subcontractor->name}",
                     'occurred_at' => now(),
-                ]);
-                $createdAssignments++;
-            }
-
-            if ($createdAssignments === 0) {
-                throw ValidationException::withMessages([
-                    'subcontractor_id' => 'Tidak ada sisa produk Factory yang dapat dialokasikan ke subcon.',
                 ]);
             }
 
@@ -220,7 +301,7 @@ class SubcontractorAssignmentController extends Controller
             $lockedOrder->synchronizeProductionStatusFromItems();
         });
 
-        return back()->with('success', 'Sisa produk order berhasil dialokasikan ke subcon.');
+        return back()->with('success', 'Seluruh sisa SPK berhasil dialokasikan ke satu subcon.');
     }
 
     public function update(Request $request, SubcontractorAssignment $subcontractorAssignment): RedirectResponse
@@ -470,6 +551,58 @@ class SubcontractorAssignmentController extends Controller
         });
 
         return back()->with('success', 'Sisa jumlah berhasil dikembalikan ke antrean Factory.');
+    }
+
+    private function normalizeAllocationPrices(Request $request): void
+    {
+        $allocations = $request->input('allocations');
+        if (! is_array($allocations)) {
+            return;
+        }
+
+        foreach ($allocations as $index => $allocation) {
+            if (! is_array($allocation) || ! is_string($allocation['unit_price'] ?? null)) {
+                continue;
+            }
+
+            $allocations[$index]['unit_price'] = str_replace([',', ' '], ['', ''], $allocation['unit_price']);
+        }
+
+        $request->merge(['allocations' => $allocations]);
+    }
+
+    private function normalizeUnitPrices(Request $request): void
+    {
+        $unitPrices = $request->input('unit_prices');
+        if (! is_array($unitPrices)) {
+            return;
+        }
+
+        foreach ($unitPrices as $itemId => $unitPrice) {
+            if (is_string($unitPrice)) {
+                $unitPrices[$itemId] = str_replace([',', ' '], ['', ''], $unitPrice);
+            }
+        }
+
+        $request->merge(['unit_prices' => $unitPrices]);
+    }
+
+    private function validateSubcontractorCapacity(Subcontractor $subcontractor, float $additionalCapacity): void
+    {
+        $capacityLimit = (int) $subcontractor->employee_count
+            * (int) FactoryPerformanceSetting::current()->monthly_capacity_per_employee;
+        $activeCapacity = (float) $subcontractor->assignments()
+            ->whereNull('cancelled_at')
+            ->whereColumn('assigned_quantity', '>', 'qty_completed')
+            ->sum(DB::raw('(assigned_quantity - qty_completed) * COALESCE(unit_price, 0)'));
+
+        if (round($activeCapacity + $additionalCapacity, 2) > $capacityLimit) {
+            $availableCapacity = max(0, $capacityLimit - $activeCapacity);
+            throw ValidationException::withMessages([
+                'subcontractor_id' => 'Kapasitas produksi Subcon tidak mencukupi. Sisa kapasitas Rp '
+                    .number_format($availableCapacity, 0, ',', '.').'.',
+            ]);
+        }
     }
 
     private function recordItemStatusEvent(Order $order, OrderItem $item, string $previousStatus, string $nextStatus): void

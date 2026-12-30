@@ -9,7 +9,7 @@
             <h1>{{ $factoryDashboard ? 'Dashboard Pilar Factory' : 'Dashboard' }}</h1>
             <p>{{ $factoryDashboard ? 'Pantau pekerjaan produksi dan akses menu operasional Factory.' : 'Kelola menu operasional unit yang tersedia untuk akun Anda.' }}</p>
         </div>
-        <span class="dashboard-date">{{ now(auth()->user()->timezone())->format('d/m/Y') }} {{ auth()->user()->timezoneLabel() }}</span>
+        <span class="dashboard-date">{{ now(auth()->user()->timezone())->format('M d Y') }} {{ auth()->user()->timezoneLabel() }}</span>
     </div>
 
     @if($factoryDashboard)
@@ -51,7 +51,7 @@
                 <a class="dashboard-card" href="{{ route('subcontractors.index') }}">
                     <span class="dashboard-card-icon"><x-layout.icon name="subcontractors" /></span>
                     <span class="dashboard-card-copy">
-                        <strong>Subkontraktor</strong>
+                        <strong>Subcon</strong>
                         <small>Kelola subcon dan pantau keberhasilan produksi</small>
                     </span>
                 </a>
@@ -173,7 +173,7 @@
                         @forelse($topDebtorGuests as $guest)
                             <tr>
                                 <td><a href="{{ route('guests.show', $guest) }}">{{ $guest->name }}</a></td>
-                                <td>{{ $guest->oldest_debt_at->format('d/m/Y') }}</td>
+                                <td>{{ $guest->oldest_debt_at->format('M d Y') }}</td>
                                 <td class="guest-debt-amount">Rp {{ number_format((float) $guest->debt_amount, 0, ',', '.') }}</td>
                             </tr>
                         @empty
@@ -192,7 +192,7 @@
             <a class="dashboard-card" href="{{ route('subcontractors.index') }}">
                 <span class="dashboard-card-icon"><x-layout.icon name="subcontractors" /></span>
                 <span class="dashboard-card-copy">
-                    <strong>Subkontraktor</strong>
+                    <strong>Subcon</strong>
                     <small>Kelola subcon dan pantau keberhasilan produksi</small>
                 </span>
             </a>

@@ -41,7 +41,7 @@
                     <div
                         class="calendar-day {{ $calendarDay->format('Y-m') !== $monthParameter ? 'is-outside' : '' }} {{ $dayKey === $today ? 'is-today' : '' }}"
                         role="gridcell"
-                        aria-label="{{ $calendarDay->format('d/m/Y') }}, {{ $dayEvents->count() }} aktivitas"
+                        aria-label="{{ $calendarDay->format('M d Y') }}, {{ $dayEvents->count() }} aktivitas"
                     >
                         <span class="calendar-date">{{ $calendarDay->day }}</span>
                         <div class="calendar-day-events">

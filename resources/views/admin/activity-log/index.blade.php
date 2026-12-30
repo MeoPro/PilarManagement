@@ -63,7 +63,7 @@
                 @forelse($groupedActivities as $group)
                     @php($activity = $group['activity'])
                     <tr>
-                        <td>{{ $activity->occurred_at->copy()->setTimezone($timezone)->format('d/m/Y H:i:s') }}</td>
+                        <td>{{ $activity->occurred_at->copy()->setTimezone($timezone)->format('M d Y H:i:s') }}</td>
                         <td>{{ $activity->user?->name ?? $activity->actor_name }}</td>
                         <td>{{ $activity->business_unit ? ($activity->business_unit === 'factory' ? 'Pilar Factory' : 'Pilar Bali') : 'Owner' }}</td>
                         <td>{{ $activity->action }}@if($group['entries'] !== []) ({{ count($group['entries']) }} aktivitas) @endif</td>
@@ -73,7 +73,7 @@
                                     <summary>Lihat rincian</summary>
                                     <ul>
                                         @foreach($group['entries'] as $entry)
-                                            <li>{{ $entry->occurred_at->copy()->setTimezone($timezone)->format('d/m/Y H:i:s') }} · {{ $entry->description }}</li>
+                                            <li>{{ $entry->occurred_at->copy()->setTimezone($timezone)->format('M d Y H:i:s') }} · {{ $entry->description }}</li>
                                         @endforeach
                                     </ul>
                                 </details>

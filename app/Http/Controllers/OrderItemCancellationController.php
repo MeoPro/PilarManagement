@@ -21,6 +21,32 @@ use RuntimeException;
 
 class OrderItemCancellationController extends Controller
 {
+    public function refund(Request $request, OrderItemCancellation $orderItemCancellation): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user->isSalesWorkflow() && $user->canAccessMenu('orders'), 403);
+        $validated = $request->validate([
+            'refund_amount' => ['required', 'numeric', 'min:0', 'max:1000000000000'],
+        ]);
+
+        DB::transaction(function () use ($orderItemCancellation, $user, $validated): void {
+            $cancellation = OrderItemCancellation::query()->lockForUpdate()->findOrFail($orderItemCancellation->id);
+            if ($cancellation->decision === 'pending') {
+                throw ValidationException::withMessages([
+                    'refund_amount' => 'Refund hanya dapat dicatat setelah keputusan PF.',
+                ]);
+            }
+
+            $cancellation->update([
+                'refund_amount' => $validated['refund_amount'],
+                'refunded_by_id' => $user->id,
+                'refunded_at' => now(),
+            ]);
+        });
+
+        return back()->with('success', 'Jumlah refund tamu berhasil dicatat.');
+    }
+
     public function storeForOrder(Request $request, Order $order): RedirectResponse
     {
         $user = $request->user();
@@ -92,7 +118,7 @@ class OrderItemCancellationController extends Controller
         abort_unless($user->isSalesWorkflow() && $user->canAccessMenu('orders'), 403);
         $validated = $request->validate([
             'quantity' => ['required', 'integer', 'min:1'],
-            'stock_business_unit' => ['nullable', Rule::in(['none', User::UNIT_BALI, User::UNIT_FACTORY])],
+            'reason' => ['nullable', 'string', 'max:1000'],
         ]);
 
         DB::transaction(function () use ($orderItem, $user, $validated): void {
@@ -116,57 +142,25 @@ class OrderItemCancellationController extends Controller
                 ]);
             }
 
-            $isReady = $item->status === 'Ready';
-            $stockBusinessUnit = $validated['stock_business_unit'] ?? 'none';
-            if ($isReady && ! in_array($stockBusinessUnit, ['none', User::UNIT_BALI, User::UNIT_FACTORY], true)) {
-                throw ValidationException::withMessages([
-                    'stock_business_unit' => 'Pilih lokasi stok untuk produk siap yang dibatalkan.',
-                ]);
-            }
-
             $cancellation = $item->cancellationRequests()->create([
                 'quantity' => $quantity,
-                'decision' => $isReady
-                    ? ($stockBusinessUnit === 'none' ? 'ready_cancelled' : 'ready_stock')
-                    : 'pending',
+                'decision' => 'pending',
+                'decision_note' => $validated['reason'] ?? null,
                 'requested_by_id' => $user->id,
-                'decided_by_id' => $isReady ? $user->id : null,
-                'stock_business_unit' => $isReady && $stockBusinessUnit !== 'none'
-                    ? $stockBusinessUnit
-                    : null,
-                'stock_stage' => $isReady && $stockBusinessUnit !== 'none'
-                    ? ProductStock::STAGE_FINISHED
-                    : null,
-                'stock_factory_quantity' => $isReady && $stockBusinessUnit === User::UNIT_FACTORY
-                    ? $quantity
-                    : 0,
-                'decided_at' => $isReady ? now() : null,
             ]);
-
-            if ($isReady) {
-                if ($stockBusinessUnit !== 'none') {
-                    $product = $this->lockCatalogProduct($item);
-                    $this->addProductStock($product, $stockBusinessUnit, $quantity, ProductStock::STAGE_FINISHED, $user);
-                }
-
-                $this->reduceOrderQuantity($order, $item, $quantity, $user);
-            }
 
             $order->events()->create([
                 'order_item_id' => $item->id,
-                'type' => $isReady ? 'ready_item_cancelled' : 'item_cancellation_requested',
-                'title' => $isReady ? 'Produk siap dibatalkan' : 'Pembatalan produk diajukan',
-                'description' => "{$order->order_id} - {$item->product}: {$quantity} unit"
-                    .($isReady && $stockBusinessUnit !== 'none' ? " ditambahkan ke stok {$stockBusinessUnit}" : ''),
+                'type' => 'item_cancellation_requested',
+                'title' => 'Pembatalan produk diajukan',
+                'description' => "{$order->order_id} - {$item->product}: {$quantity} unit",
                 'occurred_at' => now(),
             ]);
         });
 
         return back()->with(
             'success',
-            $orderItem->status === 'Ready'
-                ? 'Pembatalan produk siap berhasil dicatat.'
-                : 'Permintaan pembatalan dikirim ke Pilar Factory untuk keputusan.',
+            'Permintaan pembatalan dikirim ke Pilar Factory untuk keputusan.',
         );
     }
 
@@ -176,22 +170,19 @@ class OrderItemCancellationController extends Controller
         abort_unless($user->isFactoryWorkflow() && $user->canAccessMenu('order_products'), 403);
         $decision = (string) $request->input('decision');
         $validated = $request->validate([
-            'decision' => ['required', Rule::in(['approved', 'stock', 'rejected'])],
-            'stock_factory_quantity' => [
-                Rule::requiredIf($decision === 'stock'),
+            'decision' => ['required', Rule::in(['approved', 'rejected'])],
+            'approved_quantity' => [
+                Rule::requiredIf($decision === 'approved'),
                 'nullable',
                 'integer',
                 'min:0',
-            ],
-            'stock_stage' => [
-                Rule::requiredIf($decision === 'stock' && (int) $request->input('stock_factory_quantity', 0) > 0),
-                'nullable',
-                Rule::in([ProductStock::STAGE_RAW, ProductStock::STAGE_FINISHED]),
+                'max:1000000',
             ],
             'decision_note' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        DB::transaction(function () use ($orderItemCancellation, $user, $validated): void {
+        $orderWasCancelled = false;
+        DB::transaction(function () use ($orderItemCancellation, $user, $validated, &$orderWasCancelled): void {
             $initialItem = OrderItem::query()->findOrFail($orderItemCancellation->order_item_id);
             $order = Order::query()->lockForUpdate()->findOrFail($initialItem->order_id);
             $item = OrderItem::query()->lockForUpdate()->findOrFail($initialItem->id);
@@ -207,48 +198,28 @@ class OrderItemCancellationController extends Controller
             }
 
             $decision = $validated['decision'];
-            $stockQuantity = $decision === 'stock'
-                ? (int) ($validated['stock_factory_quantity'] ?? 0)
-                : 0;
-            $internalQuantity = 0;
-
-            if ($decision === 'stock') {
-                $completedQuantity = min((int) $item->qty, $item->overall_qty_completed);
-                $newOrderQuantity = max(0, (int) $item->qty - (int) $cancellation->quantity);
-                $minimumStockQuantity = max(0, $completedQuantity - $newOrderQuantity);
-                $maximumStockQuantity = min($completedQuantity, (int) $cancellation->quantity);
-
-                if ($stockQuantity < $minimumStockQuantity || $stockQuantity > $maximumStockQuantity) {
-                    throw ValidationException::withMessages([
-                        'stock_factory_quantity' => "Jumlah produk selesai yang masuk stok harus {$minimumStockQuantity}–{$maximumStockQuantity} unit.",
-                    ]);
-                }
-
-                $internalQuantity = (int) $cancellation->quantity - $stockQuantity;
-                if ($stockQuantity > 0) {
-                    $product = $this->lockCatalogProduct($item);
-                    $this->addProductStock(
-                        $product,
-                        User::UNIT_FACTORY,
-                        $stockQuantity,
-                        $validated['stock_stage'],
-                        $user,
-                    );
-                }
+            $approvedQuantity = $decision === 'approved' ? (int) $validated['approved_quantity'] : 0;
+            if ($decision === 'rejected') {
+                // Delivered units cannot return to the guest order; keep them as PB finished stock.
+                $approvedQuantity = min((int) $cancellation->quantity, (int) $item->stock_received_quantity);
+            }
+            if ($approvedQuantity > (int) $cancellation->quantity) {
+                throw ValidationException::withMessages([
+                    'approved_quantity' => 'Jumlah disetujui tidak boleh melebihi jumlah yang diajukan.',
+                ]);
             }
 
-            if ($decision !== 'rejected') {
-                $this->reduceOrderQuantity($order, $item, (int) $cancellation->quantity, $user);
-                if ($internalQuantity > 0) {
-                    $this->createInternalStockOrder($item, $internalQuantity);
-                }
+            if ($approvedQuantity > 0) {
+                $this->allocateCancelledQuantity($item, $approvedQuantity, $user);
+                $this->reduceOrderQuantity($order, $item, $approvedQuantity, $user);
             }
 
             $cancellation->update([
                 'decision' => $decision,
-                'stock_factory_quantity' => $stockQuantity,
-                'stock_business_unit' => $stockQuantity > 0 ? User::UNIT_FACTORY : null,
-                'stock_stage' => $stockQuantity > 0 ? ($validated['stock_stage'] ?? null) : null,
+                'approved_quantity' => $approvedQuantity,
+                'stock_factory_quantity' => 0,
+                'stock_business_unit' => null,
+                'stock_stage' => null,
                 'decision_note' => $validated['decision_note'] ?? null,
                 'decided_by_id' => $user->id,
                 'decided_at' => now(),
@@ -259,14 +230,19 @@ class OrderItemCancellationController extends Controller
                 'type' => 'item_cancellation_'.$decision,
                 'title' => match ($decision) {
                     'approved' => 'Pembatalan produk disetujui PF',
-                    'stock' => 'Pembatalan produk dialihkan ke stok PF',
                     default => 'Pembatalan produk ditolak PF',
                 },
-                'description' => "{$order->order_id} - {$item->product}: {$cancellation->quantity} unit"
-                    .($decision === 'stock' ? ", {$stockQuantity} unit masuk stok PF, {$internalQuantity} unit menjadi produksi stok internal" : ''),
+                'description' => "{$order->order_id} - {$item->product}: {$approvedQuantity} dari {$cancellation->quantity} unit dibatalkan",
                 'occurred_at' => now(),
             ]);
+            $orderWasCancelled = $order->fresh()->status === 'Cancel';
         });
+
+        if ($orderWasCancelled) {
+            return redirect()
+                ->route('order-products.index')
+                ->with('success', 'Pembatalan disetujui. Produk dan order sudah berstatus Cancel.');
+        }
 
         return back()->with('success', 'Keputusan pembatalan produk berhasil disimpan.');
     }
@@ -304,6 +280,34 @@ class OrderItemCancellationController extends Controller
             'total_order' => max(0, (float) $order->total_order - ((float) $item->price * $quantity)),
         ]);
         $order->synchronizeProductionStatusFromItems();
+    }
+
+    private function allocateCancelledQuantity(OrderItem $item, int $quantity, User $user): void
+    {
+        if ($item->product_id === null) {
+            return;
+        }
+
+        $receivedAtBali = min($quantity, (int) $item->stock_received_quantity);
+        if ($receivedAtBali > 0) {
+            $product = $this->lockCatalogProduct($item);
+            $this->addProductStock($product, User::UNIT_BALI, $receivedAtBali, ProductStock::STAGE_FINISHED, $user);
+        }
+
+        $remaining = $quantity - $receivedAtBali;
+        $completed = min((int) $item->qty, $item->overall_qty_completed);
+        $finished = min($completed, $item->finishing_completed_quantity);
+        $finishedForStock = min($remaining, $finished);
+        if ($finishedForStock > 0) {
+            $this->createInternalStockOrder($item, $finishedForStock, ProductStock::STAGE_FINISHED, $user);
+            $remaining -= $finishedForStock;
+        }
+
+        $rawAvailable = max(0, $completed - $finished);
+        $rawForStock = min($remaining, $rawAvailable);
+        if ($rawForStock > 0) {
+            $this->createInternalStockOrder($item, $rawForStock, ProductStock::STAGE_RAW, $user);
+        }
     }
 
     private function cancelUnfinishedWork(OrderItem $item, int $quantity, User $user): void
@@ -425,12 +429,6 @@ class OrderItemCancellationController extends Controller
             return;
         }
 
-        if ($product->factory_sale_price === null) {
-            throw ValidationException::withMessages([
-                'stock_business_unit' => 'Harga PF katalog wajib diisi sebelum barang dibatalkan masuk stok.',
-            ]);
-        }
-
         $stock = ProductStock::query()
             ->where('product_id', $product->id)
             ->where('business_unit', $unit)
@@ -451,11 +449,11 @@ class OrderItemCancellationController extends Controller
         }
     }
 
-    private function createInternalStockOrder(OrderItem $sourceItem, int $quantity): void
+    private function createInternalStockOrder(OrderItem $sourceItem, int $quantity, string $stockStage, User $user): void
     {
         $product = $this->lockCatalogProduct($sourceItem);
         $order = Order::create([
-            'order_id' => 'STOCK-'.now()->format('YmdHis').'-'.Str::upper(Str::random(6)),
+            'order_id' => $this->nextInternalStockOrderId(),
             'guest_name' => 'Stok Internal PF',
             'guest_source' => null,
             'order_type' => null,
@@ -465,17 +463,22 @@ class OrderItemCancellationController extends Controller
             'deadline' => null,
             'last_edit' => now(),
             'status' => 'None',
-            'note' => 'Produksi stok internal dari pembatalan order.',
+            'note' => 'Stok internal dari pembatalan order.',
             'is_stock_order' => true,
         ]);
         $statusImages = [];
         foreach ($sourceItem->status_evidence_images as $path) {
             $statusImages[] = $this->copyAsset($path, 'orders/status');
         }
-        $factoryDrawing = $sourceItem->factory_drawing_image ?? $product->factory_mockup;
-        $factoryDrawing = filled($factoryDrawing)
-            ? $this->copyAsset($factoryDrawing, 'orders/factory-drawings')
-            : null;
+        $factoryDrawingPaths = $sourceItem->factory_drawing_image_paths;
+        if ($factoryDrawingPaths === [] && filled($product->factory_mockup)) {
+            $factoryDrawingPaths = [$product->factory_mockup];
+        }
+        $factoryDrawingPaths = array_map(
+            fn (string $path): string => $this->copyAsset($path, 'orders/factory-drawings'),
+            $factoryDrawingPaths,
+        );
+        $factoryDrawing = $factoryDrawingPaths[0] ?? null;
         $factorySalePrice = $sourceItem->factory_sale_price ?? $product->factory_sale_price;
         $hasPbMockup = $statusImages !== [];
 
@@ -489,15 +492,35 @@ class OrderItemCancellationController extends Controller
             'dimensions' => $sourceItem->dimensions ?? $product->dimensions,
             'color' => $sourceItem->color,
             'source' => 'Order',
-            'status' => 'Produksi',
-            'factory_status' => $hasPbMockup && filled($factoryDrawing) && $factorySalePrice !== null
-                ? 'Siap Produksi'
-                : 'None',
+            'status' => $stockStage === ProductStock::STAGE_FINISHED ? 'Finishing' : 'Produksi',
+            'factory_status' => $stockStage === ProductStock::STAGE_FINISHED ? 'Finishing' : 'Produksi',
+            'qty_completed' => $quantity,
             'status_image' => $statusImages[0] ?? null,
             'status_images' => $statusImages ?: null,
             'factory_drawing_image' => $factoryDrawing,
+            'factory_drawing_images' => $factoryDrawingPaths ?: null,
             'factory_sale_price' => $factorySalePrice,
         ]);
+        $stockOrderItem = $order->items()->latest('id')->firstOrFail();
+        $stockOrderItem->addInternalStockOutput($user);
+        $order->synchronizeProductionStatusFromItems();
+    }
+
+    private function nextInternalStockOrderId(): string
+    {
+        $lastSequence = Order::query()
+            ->where('is_stock_order', true)
+            ->lockForUpdate()
+            ->pluck('order_id')
+            ->reduce(function (int $highestSequence, string $orderId): int {
+                if (preg_match('/^STOCK(\d+)$/', $orderId, $matches) !== 1) {
+                    return $highestSequence;
+                }
+
+                return max($highestSequence, (int) $matches[1]);
+            }, 0);
+
+        return 'STOCK'.($lastSequence + 1);
     }
 
     private function copyAsset(string $path, string $directory): string

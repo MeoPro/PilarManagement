@@ -3,92 +3,117 @@
 @section('title', 'Detail Produk')
 
 @section('content')
-    <div class="page-heading">
+    <div class="page-heading product-detail-heading">
         <div>
             <p class="page-eyebrow">Katalog Produk</p>
-            <h1>Detail Produk</h1>
-            <p>Informasi produk {{ $product->name }}.</p>
+            <h1>{{ $product->name }}</h1>
+            <p>Ringkasan produk, harga, dan ketersediaan stok.</p>
         </div>
         <div class="actions">
-            <a href="{{ route('products.edit', $product) }}" class="btn btn-primary">Edit Produk</a>
-            <a href="{{ route('products.index') }}" class="btn">Kembali ke Katalog</a>
+            @if($fromProductStock)
+                <a href="{{ route('product-stock.index') }}" class="btn">Kembali ke Stok Produk</a>
+            @else
+                <a href="{{ route('products.edit', $product) }}" class="btn btn-primary">Edit Produk</a>
+                <a href="{{ route('products.index') }}" class="btn">Kembali ke Katalog</a>
+            @endif
         </div>
     </div>
 
-    <section class="card compact-form">
-        <div>
-            <strong>Foto Produk:</strong>
-            @if($product->image)
-                <p>
-                    <img
-                        class="product-catalog-photo product-catalog-photo-large"
-                        src="{{ asset('storage/'.$product->image) }}"
-                        alt="Foto produk {{ $product->name }}"
-                    >
-                </p>
-            @else
-                <span>Belum ada foto produk</span>
-            @endif
-        </div>
-        <div>
-            <strong>Gambar 1 · Mockup PB:</strong>
-            @if($product->mockupPaths() !== [])
-                <div class="order-mockup-gallery">
-                    @foreach($product->mockupPaths() as $mockupPath)
-                    <img
-                        class="product-catalog-photo product-catalog-photo-large"
-                        src="{{ asset('storage/'.$mockupPath) }}"
-                        alt="Mockup {{ $product->name }}"
-                    >
-                    @endforeach
-                </div>
-            @else
-                <span>Belum ada mockup</span>
-            @endif
-        </div>
-        <div>
-            <strong>Gambar 2 · Mockup PF (gambar kedua):</strong>
-            @if($product->factory_mockup)
-                <p>
-                    <img
-                        class="product-catalog-photo product-catalog-photo-large"
-                        src="{{ asset('storage/'.$product->factory_mockup) }}"
-                        alt="Mockup PF {{ $product->name }}"
-                    >
-                </p>
-            @else
-                <span>Belum ada mockup PF</span>
-            @endif
-        </div>
-        <div>
-            <strong>Nama:</strong>
-            <span>{{ $product->name }}</span>
-        </div>
-        <div>
-            <strong>SKU:</strong>
-            <span>{{ $product->sku ?? '—' }}</span>
-        </div>
-        <div>
-            <strong>Kategori:</strong>
-            <span>{{ $product->category?->name ?? '—' }}</span>
-        </div>
-        <div>
-            <strong>Harga PB per unit:</strong>
-            <span>Rp {{ number_format((float) $product->price, 0, ',', '.') }}</span>
-        </div>
-        @if($showFactorySalePrice)
-            <div>
-                <strong>Harga PF per unit:</strong>
-                <span>{{ $product->factory_sale_price !== null ? 'Rp '.number_format((float) $product->factory_sale_price, 0, ',', '.') : '—' }}</span>
+    <div class="product-detail-layout">
+        <section class="card product-detail-gallery-card" aria-label="Galeri produk">
+            <div class="product-detail-main-image">
+                @if($product->image)
+                    <img src="{{ asset('storage/'.$product->image) }}" alt="Foto produk {{ $product->name }}">
+                @else
+                    <div class="product-detail-empty-image">Belum ada foto produk</div>
+                @endif
             </div>
-        @endif
-        <div>
-            <strong>Ukuran (P x L x T):</strong>
-            <span>{{ $product->dimensions ?? '—' }}</span>
+
+            <div class="product-detail-gallery-heading">
+                <div>
+                    <p class="page-eyebrow">Galeri</p>
+                    <h2>Gambar Produk</h2>
+                </div>
+                <span>{{ count($product->mockupPaths()) + ($product->factory_mockup ? 1 : 0) }} mockup</span>
+            </div>
+
+            <div class="product-detail-mockups">
+                @forelse($product->mockupPaths() as $mockupPath)
+                    <figure>
+                        <img src="{{ asset('storage/'.$mockupPath) }}" alt="Mockup PB {{ $product->name }}" loading="lazy">
+                        <figcaption>Mockup PB</figcaption>
+                    </figure>
+                @empty
+                    <p class="product-detail-empty-mockup">Belum ada mockup PB.</p>
+                @endforelse
+
+                @if($product->factory_mockup)
+                    <figure>
+                        <img src="{{ asset('storage/'.$product->factory_mockup) }}" alt="Mockup PF {{ $product->name }}" loading="lazy">
+                        <figcaption>Mockup PF</figcaption>
+                    </figure>
+                @else
+                    <p class="product-detail-empty-mockup">Belum ada mockup PF.</p>
+                @endif
+            </div>
+        </section>
+
+        <div class="product-detail-sidebar">
+            <section class="card product-detail-info-card">
+                <div class="product-detail-title-row">
+                    <div>
+                        <p class="page-eyebrow">Informasi Produk</p>
+                        <h2>{{ $product->name }}</h2>
+                    </div>
+                    <span class="product-detail-category">{{ $product->category?->name ?? 'Tanpa kategori' }}</span>
+                </div>
+
+                <dl class="product-detail-info-grid">
+                    <div>
+                        <dt>SKU</dt>
+                        <dd>{{ $product->sku ?? '—' }}</dd>
+                    </div>
+                    <div>
+                        <dt>Ukuran (P × L × T)</dt>
+                        <dd>{{ $product->dimensions ?? '—' }}</dd>
+                    </div>
+                    <div class="product-detail-info-wide">
+                        <dt>Warna</dt>
+                        <dd>{{ implode(', ', $product->colors ?? []) ?: '—' }}</dd>
+                    </div>
+                </dl>
+
+                <div class="product-detail-prices">
+                    <div>
+                        <span>Harga jual PB ke tamu</span>
+                        <strong>{{ $product->price !== null ? 'Rp '.number_format((float) $product->price, 0, ',', '.') : 'Belum diisi' }}</strong>
+                        <small>per unit</small>
+                    </div>
+                    @if($showFactorySalePrice)
+                        <div>
+                            <span>Harga jual PF ke PB</span>
+                            <strong>{{ $product->factory_sale_price !== null ? 'Rp '.number_format((float) $product->factory_sale_price, 0, ',', '.') : '—' }}</strong>
+                            <small>per unit</small>
+                        </div>
+                    @endif
+                </div>
+            </section>
+
+            <section class="card product-detail-stock-card">
+                <div class="product-detail-section-heading">
+                    <div>
+                        <p class="page-eyebrow">Ketersediaan</p>
+                        <h2>Stok Produk</h2>
+                    </div>
+                    <a class="product-detail-stock-link" href="{{ route('product-stock.index') }}">Lihat stok</a>
+                </div>
+                <div class="product-detail-stock-grid">
+                    <div><span>PB · Mentah</span><strong>{{ (int) ($product->stockBalances->firstWhere(fn ($stock) => $stock->business_unit === \App\Models\User::UNIT_BALI && $stock->stock_stage === \App\Models\ProductStock::STAGE_RAW)?->quantity ?? 0) }}</strong></div>
+                    <div><span>PB · Finishing</span><strong>{{ (int) ($product->stockBalances->firstWhere(fn ($stock) => $stock->business_unit === \App\Models\User::UNIT_BALI && $stock->stock_stage === \App\Models\ProductStock::STAGE_FINISHED)?->quantity ?? 0) }}</strong></div>
+                    <div><span>PF · Mentah</span><strong>{{ (int) ($product->stockBalances->firstWhere(fn ($stock) => $stock->business_unit === \App\Models\User::UNIT_FACTORY && $stock->stock_stage === \App\Models\ProductStock::STAGE_RAW)?->quantity ?? 0) }}</strong></div>
+                    <div><span>PF · Finishing</span><strong>{{ (int) ($product->stockBalances->firstWhere(fn ($stock) => $stock->business_unit === \App\Models\User::UNIT_FACTORY && $stock->stock_stage === \App\Models\ProductStock::STAGE_FINISHED)?->quantity ?? 0) }}</strong></div>
+                </div>
+            </section>
         </div>
-        <div>
-            <strong>Warna:</strong>
-            <span>{{ implode(', ', $product->colors ?? []) ?: '—' }}</span>
-        </div>
-    </section>
+    </div>
 @endsection

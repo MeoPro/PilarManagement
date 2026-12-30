@@ -2,6 +2,7 @@
 
 use App\Models\Category;
 use App\Models\Employee;
+use App\Models\FactoryPerformanceSetting;
 use App\Models\Guest;
 use App\Models\Order;
 use App\Models\PieceworkAssignment;
@@ -33,7 +34,7 @@ test('owner can grant subcontractor access to a factory admin', function () {
 
     $this->actingAs($admin)
         ->get(route('subcontractors.index'))
-        ->assertSeeText('Subkontraktor');
+        ->assertSeeText('Subcon');
 
     $this->actingAs($owner)
         ->from(route('admin.users.create'))
@@ -59,11 +60,16 @@ test('factory admins manage subcontractors and see completed order and category 
             'phone' => '08123456789',
             'email' => 'woodworks@example.com',
             'address' => 'Denpasar',
+            'employee_count' => '8',
             'is_active' => '1',
         ])
         ->assertRedirect();
 
     $subcontractor = Subcontractor::query()->where('name', 'Bali Woodworks')->firstOrFail();
+    $this->get(route('subcontractors.index'))
+        ->assertSeeText('Jumlah karyawan')
+        ->assertSeeText('8');
+
     $category = Category::create(['name' => 'Kursi']);
     $guest = Guest::create(['name' => 'Subcontractor Metrics Guest']);
 
@@ -114,6 +120,8 @@ test('factory admins manage subcontractors and see completed order and category 
     ]);
 
     $this->get(route('subcontractors.show', $subcontractor))
+        ->assertSeeText('Jumlah Karyawan')
+        ->assertSeeText('8')
         ->assertSeeText('40,0%')
         ->assertSeeText('1 / 2')
         ->assertSeeText('2 / 5')
@@ -126,13 +134,32 @@ test('factory admins manage subcontractors and see completed order and category 
         'phone' => '08123456789',
         'email' => 'woodworks@example.com',
         'address' => 'Denpasar',
+        'employee_count' => '12',
         'is_active' => '0',
     ])->assertRedirect(route('subcontractors.show', $subcontractor));
 
     $this->assertDatabaseHas('subcontractors', [
         'id' => $subcontractor->id,
+        'employee_count' => 12,
         'is_active' => false,
     ]);
+});
+
+test('factory admins cannot save a negative subcontractor employee count', function () {
+    $factoryAdmin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['subcontractors'],
+    ]);
+
+    $this->actingAs($factoryAdmin)
+        ->from(route('subcontractors.create'))
+        ->post(route('subcontractors.store'), [
+            'name' => 'Invalid Subcon',
+            'employee_count' => '-1',
+            'is_active' => '1',
+        ])
+        ->assertSessionHasErrors('employee_count');
+
+    expect(Subcontractor::query()->exists())->toBeFalse();
 });
 
 test('factory admins allocate only the remaining product quantity to active subcontractors', function () {
@@ -180,6 +207,7 @@ test('factory admins allocate only the remaining product quantity to active subc
     $this->post(route('order-products.subcontractor-assignments.store', $item), [
         'subcontractor_id' => $subcontractor->id,
         'quantity' => 2,
+        'unit_price' => '10,000',
         'target_deadline' => '2026-12-01',
     ])->assertRedirect();
 
@@ -221,6 +249,7 @@ test('factory admins allocate only the remaining product quantity to active subc
         ->post(route('order-products.subcontractor-assignments.store', $item), [
             'subcontractor_id' => $subcontractor->id,
             'quantity' => 3,
+            'unit_price' => '10,000',
         ])
         ->assertSessionHasErrors('quantity');
 
@@ -231,7 +260,10 @@ test('unfinished subcontractor quantity returns to factory while completed quant
     $factoryAdmin = User::factory()->factoryAdmin()->create([
         'accessible_menus' => ['order_products', 'subcontractors'],
     ]);
-    $subcontractor = Subcontractor::factory()->create();
+    $subcontractor = Subcontractor::factory()->create([
+        'name' => 'Bulk Subcontractor',
+        'employee_count' => 12,
+    ]);
     $guest = Guest::create(['name' => 'Split Allocation Guest']);
     $order = Order::create([
         'order_id' => 'SUBCON-SPLIT-ALLOCATION',
@@ -254,6 +286,7 @@ test('unfinished subcontractor quantity returns to factory while completed quant
         ->post(route('order-products.subcontractor-assignments.store', $item), [
             'subcontractor_id' => $subcontractor->id,
             'quantity' => 3,
+            'unit_price' => '10,000',
         ])
         ->assertRedirect();
 
@@ -279,6 +312,7 @@ test('unfinished subcontractor quantity returns to factory while completed quant
     $this->post(route('order-products.subcontractor-assignments.store', $item), [
         'subcontractor_id' => $subcontractor->id,
         'quantity' => 1,
+        'unit_price' => '10,000',
     ])->assertRedirect();
 
     $untouchedAssignment = SubcontractorAssignment::query()
@@ -296,7 +330,10 @@ test('factory can allocate all remaining products in an order to one subcontract
     $factoryAdmin = User::factory()->factoryAdmin()->create([
         'accessible_menus' => ['orders', 'subcontractors'],
     ]);
-    $subcontractor = Subcontractor::factory()->create();
+    $subcontractor = Subcontractor::factory()->create([
+        'name' => 'Bulk Subcontractor',
+        'employee_count' => 12,
+    ]);
     $guest = Guest::create(['name' => 'Bulk Subcontractor Guest']);
     $order = Order::create([
         'order_id' => 'SUBCON-BULK-ORDER',
@@ -326,20 +363,36 @@ test('factory can allocate all remaining products in an order to one subcontract
     ]);
 
     $this->actingAs($factoryAdmin)
+        ->get(route('orders.show', $order))
+        ->assertSeeText('Tugaskan seluruh sisa SPK ke satu Subcon')
+        ->assertSeeText('Bulk Subcontractor')
+        ->assertSeeText('12 karyawan')
+        ->assertSeeText('Harga Subcon per unit')
+        ->assertSee('name="unit_prices['.$firstItem->id.']"', false);
+
+    $this->actingAs($factoryAdmin)
         ->post(route('orders.subcontractor-assignments.store', $order), [
             'subcontractor_id' => $subcontractor->id,
+            'unit_prices' => [
+                $firstItem->id => '10,000',
+                $secondItem->id => '10,000',
+            ],
             'target_deadline' => '2026-12-10',
         ])
         ->assertRedirect();
 
     $this->assertDatabaseHas('subcontractor_assignments', [
         'order_item_id' => $firstItem->id,
+        'subcontractor_id' => $subcontractor->id,
         'assigned_quantity' => 4,
+        'unit_price' => 10000,
         'target_deadline' => '2026-12-10 00:00:00',
     ]);
     $this->assertDatabaseHas('subcontractor_assignments', [
         'order_item_id' => $secondItem->id,
+        'subcontractor_id' => $subcontractor->id,
         'assigned_quantity' => 4,
+        'unit_price' => 10000,
         'target_deadline' => '2026-12-10 00:00:00',
     ]);
     expect($firstItem->fresh()->factory_quantity)->toBe(0)
@@ -400,7 +453,6 @@ test('factory must allocate subcon per product when an order contains a piecewor
     $this->get(route('order-products.index'))
         ->assertSeeText('Employee Assigned Chair')
         ->assertSeeText('Available Table')
-        ->assertSeeText('Produk sudah ditugaskan ke karyawan borongan')
         ->assertSee('id="subcontractor-'.$availableItem->id.'"', false)
         ->assertDontSee('id="subcontractor-'.$employeeAssignedItem->id.'"', false);
 
@@ -424,14 +476,24 @@ test('factory must allocate subcon per product when an order contains a piecewor
     $this->from(route('order-products.index'))
         ->post(route('order-products.subcontractor-assignments.store', $availableItem), [
             'subcontractor_id' => $subcontractor->id,
-            'quantity' => 2,
+            'allocations' => [
+                ['quantity' => 1, 'unit_price' => '10,000'],
+                ['quantity' => 1, 'unit_price' => '12,000'],
+            ],
         ])
         ->assertRedirect(route('order-products.index'));
 
     $this->assertDatabaseHas('subcontractor_assignments', [
         'order_item_id' => $availableItem->id,
         'subcontractor_id' => $subcontractor->id,
-        'assigned_quantity' => 2,
+        'assigned_quantity' => 1,
+        'unit_price' => 10000,
+    ]);
+    $this->assertDatabaseHas('subcontractor_assignments', [
+        'order_item_id' => $availableItem->id,
+        'subcontractor_id' => $subcontractor->id,
+        'assigned_quantity' => 1,
+        'unit_price' => 12000,
     ]);
     $this->assertDatabaseMissing('subcontractor_assignments', [
         'order_item_id' => $employeeAssignedItem->id,
@@ -462,6 +524,7 @@ test('factory requires a PF photo before allocating a product to a subcontractor
         ->post(route('order-products.subcontractor-assignments.store', $item), [
             'subcontractor_id' => $subcontractor->id,
             'quantity' => 1,
+            'unit_price' => '10,000',
         ])
         ->assertSessionHasErrors('subcontractor_id')
         ->assertSessionHas('errors', fn ($errors): bool => $errors->getBag('default')->first('subcontractor_id')
@@ -513,6 +576,7 @@ test('factory accepts the catalog second photo and requires a selling price befo
     $this->post(route('order-products.subcontractor-assignments.store', $item), [
         'subcontractor_id' => $subcontractor->id,
         'quantity' => 1,
+        'unit_price' => '10,000',
     ])->assertRedirect();
 
     $this->assertDatabaseHas('subcontractor_assignments', [
@@ -520,6 +584,121 @@ test('factory accepts the catalog second photo and requires a selling price befo
         'subcontractor_id' => $subcontractor->id,
         'assigned_quantity' => 1,
     ]);
+});
+
+test('subcontractor allocations respect the monthly employee capacity and release it as units complete', function () {
+    $factoryAdmin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['orders', 'order_products', 'subcontractors'],
+    ]);
+    FactoryPerformanceSetting::current()->update([
+        'monthly_capacity_per_employee' => 100,
+    ]);
+    $subcontractor = Subcontractor::factory()->create([
+        'name' => 'Capacity Subcon',
+        'employee_count' => 1,
+    ]);
+    $order = Order::create([
+        'order_id' => 'SUBCON-CAPACITY',
+        'guest_name' => 'Capacity Guest',
+        'total_order' => 200,
+        'status' => 'Proses Produksi',
+    ]);
+    $item = $order->items()->create([
+        'product' => 'Capacity Chair',
+        'qty' => 2,
+        'price' => 100,
+        'factory_sale_price' => 100,
+        'factory_drawing_image' => 'orders/factory-drawings/capacity-chair.png',
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+    ]);
+
+    $this->actingAs($factoryAdmin)
+        ->from(route('orders.show', $order))
+        ->post(route('orders.subcontractor-assignments.store', $order), [
+            'subcontractor_id' => $subcontractor->id,
+            'unit_prices' => [$item->id => '51'],
+        ])
+        ->assertSessionHasErrors('subcontractor_id');
+
+    $this->assertDatabaseCount('subcontractor_assignments', 0);
+    expect($item->fresh()->factory_status)->toBe('Produksi')
+        ->and($order->events()->count())->toBe(0);
+
+    $this->post(route('orders.subcontractor-assignments.store', $order), [
+        'subcontractor_id' => $subcontractor->id,
+        'unit_prices' => [$item->id => '50'],
+    ])->assertRedirect()
+        ->assertSessionHasNoErrors();
+
+    $assignment = SubcontractorAssignment::query()->firstOrFail();
+    $this->assertDatabaseHas('subcontractor_assignments', [
+        'id' => $assignment->id,
+        'unit_price' => 50,
+        'assigned_quantity' => 2,
+    ]);
+    $this->get(route('subcontractors.show', $subcontractor))
+        ->assertSeeText('Rp 100 / Rp 100')
+        ->assertSeeText('Sisa Rp 0');
+
+    $secondItem = $order->items()->create([
+        'product' => 'Second Capacity Chair',
+        'qty' => 1,
+        'price' => 100,
+        'factory_sale_price' => 100,
+        'factory_drawing_image' => 'orders/factory-drawings/second-capacity-chair.png',
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Siap Produksi',
+    ]);
+    $this->post(route('order-products.subcontractor-assignments.store', $secondItem), [
+        'subcontractor_id' => $subcontractor->id,
+        'quantity' => 1,
+        'unit_price' => '1',
+    ])->assertSessionHasErrors('subcontractor_id');
+
+    $this->patch(route('subcontractor-assignments.update', $assignment), [
+        'qty_completed' => 2,
+        'status' => 'Produksi',
+    ])->assertRedirect();
+
+    $this->get(route('subcontractors.show', $subcontractor))
+        ->assertSeeText('Rp 0 / Rp 100')
+        ->assertSeeText('Sisa Rp 100');
+
+    $this->post(route('order-products.subcontractor-assignments.store', $secondItem), [
+        'subcontractor_id' => $subcontractor->id,
+        'quantity' => 1,
+        'unit_price' => '100',
+    ])->assertRedirect()
+        ->assertSessionHasNoErrors();
+});
+
+test('factory admins can update the monthly production capacity per employee', function () {
+    $factoryAdmin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['performance'],
+    ]);
+
+    $this->actingAs($factoryAdmin)
+        ->get(route('admin.performance.index'))
+        ->assertSee('name="monthly_capacity_per_employee"', false)
+        ->assertSee('value="7,000,000"', false)
+        ->assertSee('data-money-integer', false)
+        ->assertSeeText('Rp7,000,000');
+
+    $this->put(route('admin.performance.capacity.update'), [
+        'monthly_capacity_per_employee' => '8,000,000',
+    ])->assertRedirect(route('admin.performance.index'))
+        ->assertSessionHas('success', 'Kapasitas produksi per karyawan berhasil diperbarui.');
+
+    expect(FactoryPerformanceSetting::current()->monthly_capacity_per_employee)->toBe(8000000);
+
+    $this->from(route('admin.performance.index'))
+        ->put(route('admin.performance.capacity.update'), [
+            'monthly_capacity_per_employee' => '-1',
+        ])
+        ->assertSessionHasErrors('monthly_capacity_per_employee');
 });
 
 test('factory bulk allocation rolls back when any eligible product lacks a PB selling price', function () {
@@ -555,6 +734,10 @@ test('factory bulk allocation rolls back when any eligible product lacks a PB se
         ->from(route('orders.show', $order))
         ->post(route('orders.subcontractor-assignments.store', $order), [
             'subcontractor_id' => $subcontractor->id,
+            'unit_prices' => [
+                $order->items()->firstOrFail()->id => '10,000',
+                $missingPriceItem->id => '10,000',
+            ],
         ])
         ->assertSessionHasErrors('subcontractor_id')
         ->assertSessionHas('errors', fn ($errors): bool => $errors->getBag('default')->first('subcontractor_id')
@@ -562,6 +745,110 @@ test('factory bulk allocation rolls back when any eligible product lacks a PB se
 
     expect($order->items()->whereHas('subcontractorAssignments')->exists())->toBeFalse();
     expect($missingPriceItem->fresh()->subcontractorAssignments()->exists())->toBeFalse();
+});
+
+test('factory cannot partially allocate an SPK when a product with remaining work is not ready', function () {
+    $factoryAdmin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['orders', 'subcontractors'],
+    ]);
+    $subcontractor = Subcontractor::factory()->create();
+    $order = Order::create([
+        'order_id' => 'SUBCON-BULK-UNREADY',
+        'guest_name' => 'Unready Product Guest',
+        'total_order' => 300,
+        'status' => 'Proses Produksi',
+    ]);
+    $readyItem = $order->items()->create([
+        'product' => 'Ready Chair',
+        'qty' => 1,
+        'price' => 100,
+        'factory_sale_price' => 100,
+        'factory_drawing_image' => 'orders/factory-drawings/ready-chair.png',
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+    ]);
+    $unreadyItem = $order->items()->create([
+        'product' => 'New Table',
+        'qty' => 2,
+        'price' => 100,
+        'factory_sale_price' => 100,
+        'factory_drawing_image' => 'orders/factory-drawings/new-table.png',
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'New',
+    ]);
+
+    $this->actingAs($factoryAdmin)
+        ->from(route('orders.show', $order))
+        ->post(route('orders.subcontractor-assignments.store', $order), [
+            'subcontractor_id' => $subcontractor->id,
+            'unit_prices' => [
+                $readyItem->id => '10,000',
+                $unreadyItem->id => '10,000',
+            ],
+        ])
+        ->assertSessionHasErrors('subcontractor_id')
+        ->assertSessionHas('errors', fn ($errors): bool => $errors->getBag('default')->first('subcontractor_id')
+            === 'Produk New Table belum berstatus Siap Produksi atau Produksi sehingga sisa SPK tidak dapat dialokasikan penuh.');
+
+    $this->assertDatabaseCount('subcontractor_assignments', 0);
+    expect($readyItem->fresh()->factory_status)->toBe('Produksi')
+        ->and($unreadyItem->fresh()->factory_status)->toBe('New')
+        ->and($order->events()->count())->toBe(0);
+});
+
+test('factory cannot partially allocate an SPK when a Stock product has pending PB checks', function () {
+    $factoryAdmin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['orders', 'subcontractors'],
+    ]);
+    $subcontractor = Subcontractor::factory()->create();
+    $order = Order::create([
+        'order_id' => 'SUBCON-BULK-STOCK-CHECK',
+        'guest_name' => 'Pending Stock Check Guest',
+        'total_order' => 200,
+        'status' => 'Proses Produksi',
+    ]);
+    $readyItem = $order->items()->create([
+        'product' => 'Ready Chair',
+        'qty' => 1,
+        'price' => 100,
+        'factory_sale_price' => 100,
+        'factory_drawing_image' => 'orders/factory-drawings/ready-chair.png',
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+    ]);
+    $stockItem = $order->items()->create([
+        'product' => 'Stock Table',
+        'qty' => 1,
+        'price' => 100,
+        'factory_sale_price' => 100,
+        'factory_drawing_image' => 'orders/factory-drawings/stock-table.png',
+        'source' => 'Stock',
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+        'quality_damaged_quantity' => 1,
+        'packed_quantity' => 1,
+    ]);
+
+    $this->actingAs($factoryAdmin)
+        ->from(route('orders.show', $order))
+        ->post(route('orders.subcontractor-assignments.store', $order), [
+            'subcontractor_id' => $subcontractor->id,
+            'unit_prices' => [
+                $readyItem->id => '10,000',
+                $stockItem->id => '10,000',
+            ],
+        ])
+        ->assertSessionHasErrors('subcontractor_id')
+        ->assertSessionHas('errors', fn ($errors): bool => $errors->getBag('default')->first('subcontractor_id')
+            === 'Selesaikan pemeriksaan PB untuk produk Stock Table dan pastikan gambar kerja tersedia sebelum seluruh sisa SPK dialokasikan.');
+
+    $this->assertDatabaseCount('subcontractor_assignments', 0);
+    expect($readyItem->fresh()->factory_status)->toBe('Produksi')
+        ->and($stockItem->fresh()->factory_status)->toBe('Produksi')
+        ->and($order->events()->count())->toBe(0);
 });
 
 test('order product reaches distribution only after factory and subcon allocations are complete', function () {
@@ -592,6 +879,7 @@ test('order product reaches distribution only after factory and subcon allocatio
         ->post(route('order-products.subcontractor-assignments.store', $item), [
             'subcontractor_id' => $subcontractor->id,
             'quantity' => 2,
+            'unit_price' => '10,000',
         ])
         ->assertRedirect();
 

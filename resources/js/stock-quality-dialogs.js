@@ -73,21 +73,82 @@ document.addEventListener('click', (event) => {
     const serviceForm = serviceResultButton?.closest('[data-quality-evidence-form]');
     const serviceEvidence = serviceForm?.querySelector('[data-quality-evidence]');
     if (serviceResultButton instanceof HTMLButtonElement && serviceEvidence instanceof HTMLInputElement) {
-        serviceEvidence.required = ['Rusak', 'Kurang'].includes(serviceResultButton.value);
+        serviceEvidence.required = ['Rusak', 'Kurang', 'Rusak Kirim', 'Hancur'].includes(serviceResultButton.value);
     }
 });
 
+const updateShippingEvidenceField = (select) => {
+    const field = select.form?.querySelector('[data-shipping-evidence-field]');
+    const evidence = field?.querySelector('[data-shipping-evidence]');
+    if (!(field instanceof HTMLElement) || !(evidence instanceof HTMLInputElement)) {
+        return;
+    }
+
+    const requiresEvidence = ['Rusak Kirim', 'Rusak', 'Hancur'].includes(select.value);
+    field.hidden = !requiresEvidence;
+    evidence.disabled = !requiresEvidence;
+    evidence.required = requiresEvidence;
+
+    if (!requiresEvidence) {
+        evidence.value = '';
+    }
+};
+
+const updateQualityEvidenceField = (select) => {
+    const form = select.form;
+    const field = form?.querySelector('[data-quality-evidence-field]');
+    const evidence = form?.querySelector('[data-quality-evidence]');
+    if (!(field instanceof HTMLElement) || !(evidence instanceof HTMLInputElement)) {
+        return;
+    }
+
+    const requiresEvidence = ['Rusak', 'Kurang'].includes(select.value);
+    field.hidden = !requiresEvidence;
+    evidence.disabled = !requiresEvidence;
+    evidence.required = requiresEvidence;
+
+    if (!requiresEvidence) {
+        evidence.value = '';
+    }
+};
+
+const initializeShippingEvidenceFields = () => {
+    document.querySelectorAll('[data-shipping-evidence-result]').forEach((select) => {
+        if (select instanceof HTMLSelectElement) {
+            updateShippingEvidenceField(select);
+        }
+    });
+};
+
+const initializeQualityEvidenceFields = () => {
+    document.querySelectorAll('[data-quality-evidence-result]').forEach((select) => {
+        if (select instanceof HTMLSelectElement) {
+            updateQualityEvidenceField(select);
+        }
+    });
+};
+
 document.addEventListener('change', (event) => {
+    if (event.target instanceof HTMLSelectElement
+        && event.target.matches('[data-shipping-evidence-result]')) {
+        updateShippingEvidenceField(event.target);
+        return;
+    }
+
     if (!(event.target instanceof HTMLSelectElement)
         || !event.target.matches('[data-quality-evidence-result]')) {
         return;
     }
 
-    const evidence = event.target.closest('form')?.querySelector('[data-quality-evidence]');
-    if (evidence instanceof HTMLInputElement) {
-        evidence.required = ['Rusak', 'Kurang'].includes(event.target.value);
-    }
+    updateQualityEvidenceField(event.target);
 });
+
+document.addEventListener('pilar:navigated', () => {
+    initializeShippingEvidenceFields();
+    initializeQualityEvidenceFields();
+});
+initializeShippingEvidenceFields();
+initializeQualityEvidenceFields();
 
 document.addEventListener('click', (event) => {
     if (event.target instanceof HTMLDialogElement

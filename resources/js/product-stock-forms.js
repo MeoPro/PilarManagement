@@ -11,6 +11,28 @@ const updateDestinationStage = (form) => {
 
 document.querySelectorAll('[data-stock-transfer-form]').forEach(updateDestinationStage);
 
+const sourceSelect = document.querySelector('[data-stock-entry-source]');
+const subcontractorField = document.querySelector('[data-stock-entry-subcontractor-field]');
+const subcontractorSelect = document.querySelector('[data-stock-entry-subcontractor]');
+
+if (sourceSelect instanceof HTMLSelectElement
+    && subcontractorField instanceof HTMLElement
+    && subcontractorSelect instanceof HTMLSelectElement) {
+    const updateSubcontractorField = () => {
+        const isSubcontractorSource = sourceSelect.value === 'subcontractor';
+        subcontractorField.hidden = !isSubcontractorSource;
+        subcontractorSelect.disabled = !isSubcontractorSource;
+        subcontractorSelect.required = isSubcontractorSource;
+
+        if (!isSubcontractorSource) {
+            subcontractorSelect.value = '';
+        }
+    };
+
+    sourceSelect.addEventListener('change', updateSubcontractorField);
+    updateSubcontractorField();
+}
+
 document.addEventListener('change', (event) => {
     if (!(event.target instanceof HTMLSelectElement)) {
         return;

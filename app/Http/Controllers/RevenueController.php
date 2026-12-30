@@ -178,6 +178,7 @@ class RevenueController extends Controller
         $factorySaleTotal = 0.0;
         $monthlyOrderTotal = 0.0;
         $openingPaidAmount = 0.0;
+        $isFactoryUnit = ! $isCombinedView && $businessUnit === User::UNIT_FACTORY;
         if ($businessUnit === User::UNIT_FACTORY || $isCombinedView) {
             $factoryOrderValueQuery = DB::table('order_items')
                 ->join('orders', 'orders.id', '=', 'order_items.order_id')
@@ -194,20 +195,35 @@ class RevenueController extends Controller
                     '<=',
                     $toDate,
                 );
-            $factoryOrderValueSql = "CASE WHEN order_items.source = 'Stock' "
-                .'THEN order_items.factory_sale_price * order_items.stock_factory_quantity '
-                .'ELSE order_items.factory_sale_price * order_items.qty END';
-            $factoryOrderValueTotal = (float) (clone $factoryOrderValueQuery)
-                ->sum(DB::raw($factoryOrderValueSql));
+            $factoryOrderValueSql = $isFactoryUnit
+                ? 'order_items.factory_sale_price * order_items.qty'
+                : "CASE WHEN order_items.source = 'Stock' "
+                    .'THEN order_items.factory_sale_price * order_items.stock_factory_quantity '
+                    .'ELSE order_items.factory_sale_price * order_items.qty END';
+            if ($isFactoryUnit) {
+                $monthStart = now($user->timezone())->startOfMonth();
+                $nextMonthStart = $monthStart->copy()->addMonth();
+                $factoryOrderValueTotal = (float) DB::table('order_items')
+                    ->join('orders', 'orders.id', '=', 'order_items.order_id')
+                    ->where('orders.is_stock_order', false)
+                    ->where('orders.status', '!=', 'Cancel')
+                    ->whereNotNull('order_items.factory_sale_price')
+                    ->where('orders.created_at', '>=', $monthStart->toDateTimeString())
+                    ->where('orders.created_at', '<', $nextMonthStart->toDateTimeString())
+                    ->sum(DB::raw('order_items.factory_sale_price * order_items.qty'));
+            } else {
+                $factoryOrderValueTotal = (float) (clone $factoryOrderValueQuery)
+                    ->sum(DB::raw($factoryOrderValueSql));
+            }
             $transactionQueries[] = (clone $factoryOrderValueQuery)
                 ->whereRaw("({$factoryOrderValueSql}) > 0")
                 ->select([
                     'order_items.id as id',
                     DB::raw('COALESCE(order_items.factory_price_set_at, order_items.created_at) as transaction_date'),
                     DB::raw("'Order' as direction"),
-                    DB::raw("'Nilai order PF ke PB' as category"),
+                    DB::raw($isCombinedView ? "'Nilai order PF ke PB' as category" : "'Nilai order' as category"),
                     'orders.order_id as reference',
-                    DB::raw("'Pilar Bali' as counterparty"),
+                    DB::raw($isCombinedView ? "'Pilar Bali' as counterparty" : "'Order produksi' as counterparty"),
                     DB::raw("{$factoryOrderValueSql} as amount"),
                     DB::raw('NULL as note'),
                     'orders.id as order_pk',
@@ -215,48 +231,43 @@ class RevenueController extends Controller
                     DB::raw('0 as expense_pk'),
                 ]);
 
-            $acceptedQuantitySql = 'CASE '
-                .'WHEN COALESCE(order_items.quality_good_quantity, 0) > 0 THEN '
-                .'CASE WHEN order_items.quality_good_quantity > order_items.qty '
-                .'THEN order_items.qty ELSE order_items.quality_good_quantity END '
-                ."WHEN order_items.status = 'Ready' THEN order_items.qty ELSE 0 END";
-            $factorySaleQuantitySql = "CASE WHEN order_items.source = 'Stock' THEN "
-                ."CASE WHEN ({$acceptedQuantitySql}) > order_items.stock_factory_quantity "
-                ."THEN order_items.stock_factory_quantity ELSE ({$acceptedQuantitySql}) END "
-                ."ELSE ({$acceptedQuantitySql}) END";
-            $factorySaleQuery = DB::table('order_items')
-                ->join('orders', 'orders.id', '=', 'order_items.order_id')
-                ->where('orders.is_stock_order', false)
-                ->where('orders.status', '!=', 'Cancel')
-                ->whereNotNull('order_items.factory_sale_price')
-                ->whereNotNull('order_items.factory_handover_at')
-                ->whereRaw("({$factorySaleQuantitySql}) > 0")
-                ->whereDate(
-                    DB::raw('COALESCE(order_items.pb_accepted_at, order_items.factory_handover_at)'),
-                    '>=',
-                    $fromDate,
-                )
-                ->whereDate(
-                    DB::raw('COALESCE(order_items.pb_accepted_at, order_items.factory_handover_at)'),
-                    '<=',
-                    $toDate,
-                );
-            $factorySaleAmountSql = "order_items.factory_sale_price * ({$factorySaleQuantitySql})";
-            $factorySaleTotal = (float) (clone $factorySaleQuery)
-                ->sum(DB::raw($factorySaleAmountSql));
-            $transactionQueries[] = (clone $factorySaleQuery)->select([
-                'order_items.id as id',
-                DB::raw('COALESCE(order_items.pb_accepted_at, order_items.factory_handover_at) as transaction_date'),
-                DB::raw($isCombinedView ? "'Internal' as direction" : "'Omzet' as direction"),
-                DB::raw($isCombinedView ? "'Penjualan internal PF ke PB' as category" : "'Penjualan PF ke PB' as category"),
-                'orders.order_id as reference',
-                DB::raw("'Pilar Bali' as counterparty"),
-                DB::raw("{$factorySaleAmountSql} as amount"),
-                DB::raw('NULL as note'),
-                'orders.id as order_pk',
-                DB::raw('0 as material_pk'),
-                DB::raw('0 as expense_pk'),
-            ]);
+            if ($isCombinedView) {
+                $acceptedQuantitySql = 'CASE '
+                    .'WHEN COALESCE(order_items.quality_good_quantity, 0) > 0 THEN '
+                    .'CASE WHEN order_items.quality_good_quantity > order_items.qty '
+                    .'THEN order_items.qty ELSE order_items.quality_good_quantity END '
+                    ."WHEN order_items.status = 'Ready' THEN order_items.qty ELSE 0 END";
+                $factorySaleQuantitySql = "CASE WHEN order_items.source = 'Stock' THEN "
+                    ."CASE WHEN ({$acceptedQuantitySql}) > order_items.stock_factory_quantity "
+                    ."THEN order_items.stock_factory_quantity ELSE ({$acceptedQuantitySql}) END "
+                    ."ELSE ({$acceptedQuantitySql}) END";
+                $factorySaleQuery = DB::table('order_items')
+                    ->join('orders', 'orders.id', '=', 'order_items.order_id')
+                    ->where('orders.is_stock_order', false)
+                    ->where('orders.status', '!=', 'Cancel')
+                    ->whereNotNull('order_items.factory_sale_price')
+                    ->whereNotNull('order_items.factory_handover_at')
+                    ->whereNotNull('order_items.pb_accepted_at')
+                    ->whereRaw("({$factorySaleQuantitySql}) > 0")
+                    ->whereDate('order_items.pb_accepted_at', '>=', $fromDate)
+                    ->whereDate('order_items.pb_accepted_at', '<=', $toDate);
+                $factorySaleAmountSql = "order_items.factory_sale_price * ({$factorySaleQuantitySql})";
+                $factorySaleTotal = (float) (clone $factorySaleQuery)
+                    ->sum(DB::raw($factorySaleAmountSql));
+                $transactionQueries[] = (clone $factorySaleQuery)->select([
+                    'order_items.id as id',
+                    'order_items.pb_accepted_at as transaction_date',
+                    DB::raw("'Internal' as direction"),
+                    DB::raw("'Penjualan internal PF ke PB' as category"),
+                    'orders.order_id as reference',
+                    DB::raw("'Pilar Bali' as counterparty"),
+                    DB::raw("{$factorySaleAmountSql} as amount"),
+                    DB::raw('NULL as note'),
+                    'orders.id as order_pk',
+                    DB::raw('0 as material_pk'),
+                    DB::raw('0 as expense_pk'),
+                ]);
+            }
         }
 
         if ($businessUnit === User::UNIT_BALI || $isCombinedView) {
@@ -338,7 +349,7 @@ class RevenueController extends Controller
             'transactions' => $transactions,
             'businessUnitLabel' => $isCombinedView
                 ? 'Gabungan PB + PF'
-                : ($businessUnit === User::UNIT_FACTORY ? 'Pilar Factory' : 'Pilar Bali'),
+                : ($isFactoryUnit ? 'Keuangan' : 'Pilar Bali'),
             'fromDate' => $fromDate,
             'toDate' => $toDate,
             'orderRevenue' => $orderRevenue,
@@ -346,8 +357,8 @@ class RevenueController extends Controller
             'factorySaleTotal' => $factorySaleTotal,
             'factoryNetRevenue' => $isCombinedView
                 ? ($unitSummaries[User::UNIT_FACTORY]['net'] ?? 0)
-                : $factorySaleTotal - $totalOutgoing,
-            'isFactoryUnit' => ! $isCombinedView && $businessUnit === User::UNIT_FACTORY,
+                : $factoryOrderValueTotal - $totalOutgoing,
+            'isFactoryUnit' => $isFactoryUnit,
             'isCombinedView' => $isCombinedView,
             'unitSummaries' => $unitSummaries,
             'monthlyOrderTotal' => $monthlyOrderTotal,

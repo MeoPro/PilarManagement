@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\ActivityLogController;
+use App\Http\Controllers\Admin\AdminProfileController;
 use App\Http\Controllers\Admin\AdminUserController;
 use App\Http\Controllers\Admin\AttendanceScheduleController;
 use App\Http\Controllers\Admin\CashbondAdvanceController;
@@ -23,15 +24,19 @@ use App\Http\Controllers\MaterialController;
 use App\Http\Controllers\OrderCommentController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\OrderItemCancellationController;
+use App\Http\Controllers\OrderItemStockReviewController;
 use App\Http\Controllers\OrderPaymentController;
 use App\Http\Controllers\OrderProductController;
 use App\Http\Controllers\PieceworkAssignmentController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProductStockController;
 use App\Http\Controllers\RevenueController;
+use App\Http\Controllers\StockEntryController;
+use App\Http\Controllers\StockLossController;
 use App\Http\Controllers\SubcontractorAssignmentController;
 use App\Http\Controllers\SubcontractorController;
 use App\Http\Controllers\SubcontractorProductController;
+use App\Http\Controllers\WoodStockController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('guest')->group(function () {
@@ -43,6 +48,7 @@ Route::middleware('guest')->group(function () {
 
 Route::middleware(['auth', 'admin', 'activity'])->group(function () {
     Route::post('/logout', [LoginController::class, 'destroy'])->name('logout');
+    Route::get('/admin/profile', [AdminProfileController::class, 'show'])->name('admin.profile');
     Route::get('/admin/preferences/sidebar', [UserMenuPreferenceController::class, 'editSidebar'])
         ->name('admin.sidebar-preferences.edit');
     Route::put('/admin/preferences/sidebar', [UserMenuPreferenceController::class, 'updateSidebar'])
@@ -60,17 +66,48 @@ Route::middleware(['auth', 'admin', 'activity'])->group(function () {
     Route::get('/order-products', [OrderProductController::class, 'index'])
         ->middleware('menu:order_products')
         ->name('order-products.index');
+    Route::get('/process-shipping', [OrderProductController::class, 'processShipping'])
+        ->middleware('menu:order_products')
+        ->name('process-shipping.index');
+    Route::get('/customer-shipping', [OrderProductController::class, 'customerShipping'])
+        ->middleware('menu:order_products')
+        ->name('customer-shipping.index');
+    Route::post('/order-products/{orderItem}/customer-shipping', [OrderProductController::class, 'recordCustomerShipping'])
+        ->middleware('menu:order_products')
+        ->whereNumber('orderItem')
+        ->name('order-products.customer-shipping.store');
     Route::get('/product-stock', [ProductStockController::class, 'index'])
         ->middleware('menu:product_stock')
         ->name('product-stock.index');
-    Route::post('/product-stock/{product}/add', [ProductStockController::class, 'add'])
+    Route::post('/product-stock/products', [ProductController::class, 'storeFromProductStock'])
+        ->middleware('menu:product_stock')
+        ->name('product-stock.products.store');
+    Route::get('/product-stock/{product}', [ProductController::class, 'show'])
         ->middleware('menu:product_stock')
         ->whereNumber('product')
-        ->name('product-stock.add');
+        ->name('product-stock.products.show');
+    Route::patch('/product-stock/{product}/image', [ProductStockController::class, 'updateImage'])
+        ->middleware('menu:product_stock')
+        ->whereNumber('product')
+        ->name('product-stock.image.update');
     Route::post('/product-stock/{product}/transfer', [ProductStockController::class, 'transfer'])
         ->middleware('menu:product_stock')
         ->whereNumber('product')
         ->name('product-stock.transfer');
+    Route::post('/product-stock/{product}/finish', [ProductStockController::class, 'sendRawStockToFinishing'])
+        ->middleware('menu:product_stock')
+        ->whereNumber('product')
+        ->name('product-stock.finish');
+    Route::get('/wood-stock', [WoodStockController::class, 'index'])
+        ->middleware('menu:wood_stock')
+        ->name('wood-stocks.index');
+    Route::post('/wood-stock', [WoodStockController::class, 'store'])
+        ->middleware('menu:wood_stock')
+        ->name('wood-stocks.store');
+    Route::post('/wood-stock/{woodStock}/transfer', [WoodStockController::class, 'transferToJangkar'])
+        ->middleware('menu:wood_stock')
+        ->whereNumber('woodStock')
+        ->name('wood-stocks.transfer');
     Route::patch('/order-products/{orderItem}', [OrderProductController::class, 'update'])
         ->middleware('menu:order_products')
         ->whereNumber('orderItem')
@@ -79,6 +116,14 @@ Route::middleware(['auth', 'admin', 'activity'])->group(function () {
         ->middleware('menu:order_products')
         ->whereNumber('orderItemCancellation')
         ->name('order-item-cancellations.update');
+    Route::patch('/order-items/{orderItem}/stock-review', [OrderItemStockReviewController::class, 'factory'])
+        ->middleware('menu:order_products')
+        ->whereNumber('orderItem')
+        ->name('order-items.stock-review.factory');
+    Route::post('/orders/{order}/cancel-stock-order', [OrderController::class, 'cancelStockOrder'])
+        ->middleware('menu:order_products')
+        ->whereNumber('order')
+        ->name('orders.stock-order.cancel');
     Route::patch('/order-products/{orderItem}/factory-drawing', [OrderProductController::class, 'updateFactoryDrawing'])
         ->middleware('menu:order_products')
         ->whereNumber('orderItem')
@@ -88,10 +133,18 @@ Route::middleware(['auth', 'admin', 'activity'])->group(function () {
         ->where('imageRole', 'pb|pf')
         ->whereNumber('imageIndex')
         ->name('order-products.images.destroy');
+    Route::patch('/order-products/{orderItem}/pb-images', [OrderProductController::class, 'updatePbImages'])
+        ->middleware('menu:orders')
+        ->whereNumber('orderItem')
+        ->name('order-products.pb-images.update');
     Route::post('/order-products/{orderItem}/quality', [OrderProductController::class, 'recordQuality'])
         ->middleware('menu:order_products')
         ->whereNumber('orderItem')
         ->name('order-products.quality.store');
+    Route::post('/order-products/{orderItem}/factory-shipping-check', [OrderProductController::class, 'recordFactoryShippingCheck'])
+        ->middleware('menu:order_products')
+        ->whereNumber('orderItem')
+        ->name('order-products.factory-shipping-check.store');
     Route::post('/order-item-services/{orderItemService}/result', [OrderProductController::class, 'recordServiceResult'])
         ->middleware('menu:order_products')
         ->whereNumber('orderItemService')
@@ -202,12 +255,18 @@ Route::middleware(['auth', 'admin', 'activity'])->group(function () {
             Route::post('/order-items/{orderItem}/cancellations', [OrderItemCancellationController::class, 'store'])
                 ->whereNumber('orderItem')
                 ->name('order-items.cancellations.store');
+            Route::patch('/order-items/{orderItem}/stock-review-response', [OrderItemStockReviewController::class, 'respond'])
+                ->whereNumber('orderItem')
+                ->name('order-items.stock-review.respond');
             Route::post('/orders/{order}/cancellations', [OrderItemCancellationController::class, 'storeForOrder'])
                 ->whereNumber('order')
                 ->name('orders.cancellations.store');
             Route::post('/orders/{order}/payments', [OrderPaymentController::class, 'store'])
                 ->whereNumber('order')
                 ->name('orders.payments.store');
+            Route::patch('/order-item-cancellations/{orderItemCancellation}/refund', [OrderItemCancellationController::class, 'refund'])
+                ->whereNumber('orderItemCancellation')
+                ->name('order-item-cancellations.refund');
         });
 
         Route::middleware('menu:guests')->group(function () {
@@ -230,6 +289,10 @@ Route::middleware(['auth', 'admin', 'activity'])->group(function () {
         Route::get('/reports/popular-categories', [CategoryController::class, 'popularProducts'])
             ->middleware('menu:popular_categories')
             ->name('reports.popular-categories');
+        Route::get('/reports/popular-categories/{category}', [CategoryController::class, 'showPopularCategory'])
+            ->middleware('menu:popular_categories')
+            ->whereNumber('category')
+            ->name('reports.popular-categories.show');
     });
 
     Route::middleware('menu:materials')->group(function () {
@@ -249,6 +312,18 @@ Route::middleware(['auth', 'admin', 'activity'])->group(function () {
 
     Route::middleware('menu:expenses')->group(function () {
         Route::resource('expenses', ExpenseController::class);
+    });
+    Route::middleware('menu:stock_losses')->group(function () {
+        Route::get('/stock-losses', [StockLossController::class, 'index'])
+            ->name('stock-losses.index');
+        Route::post('/stock-losses', [StockLossController::class, 'store'])
+            ->name('stock-losses.store');
+    });
+    Route::middleware('menu:stock_entries')->group(function () {
+        Route::get('/stock-entries', [StockEntryController::class, 'index'])
+            ->name('stock-entries.index');
+        Route::post('/stock-entries', [StockEntryController::class, 'store'])
+            ->name('stock-entries.store');
     });
     Route::get('/revenue', [RevenueController::class, 'index'])
         ->middleware('menu:revenue')
@@ -288,6 +363,9 @@ Route::middleware(['auth', 'admin', 'activity'])->group(function () {
         Route::patch('/admin/finishing-assignments/{finishingAssignment}/complete', [FinishingAssignmentController::class, 'complete'])
             ->whereNumber('finishingAssignment')
             ->name('admin.finishing-assignments.complete');
+        Route::post('/admin/finishing-assignments/{finishingAssignment}/damage', [FinishingAssignmentController::class, 'markDamaged'])
+            ->whereNumber('finishingAssignment')
+            ->name('admin.finishing-assignments.damage');
         Route::post('/admin/finishing-assignments/{finishingAssignment}/cancel', [FinishingAssignmentController::class, 'cancel'])
             ->whereNumber('finishingAssignment')
             ->name('admin.finishing-assignments.cancel');
@@ -304,6 +382,9 @@ Route::middleware(['auth', 'admin', 'activity'])->group(function () {
         Route::post('/admin/piecework-assignments/{pieceworkAssignment}/cancel-quantity', [PieceworkAssignmentController::class, 'cancelQuantity'])
             ->whereNumber('pieceworkAssignment')
             ->name('admin.piecework-assignments.cancel-quantity');
+        Route::post('/admin/piecework-assignments/{pieceworkAssignment}/damage', [PieceworkAssignmentController::class, 'markDamaged'])
+            ->whereNumber('pieceworkAssignment')
+            ->name('admin.piecework-assignments.damage');
         Route::patch('/admin/piecework-assignments/{pieceworkAssignment}/complete', [PieceworkAssignmentController::class, 'complete'])
             ->whereNumber('pieceworkAssignment')
             ->name('admin.piecework-assignments.complete');
@@ -319,6 +400,9 @@ Route::middleware(['auth', 'admin', 'activity'])->group(function () {
     Route::get('/admin/performance', [PerformanceController::class, 'index'])
         ->middleware('menu:performance')
         ->name('admin.performance.index');
+    Route::put('/admin/performance/production-capacity', [PerformanceController::class, 'updateFactoryCapacity'])
+        ->middleware('menu:performance')
+        ->name('admin.performance.capacity.update');
 
     Route::middleware('menu:subcontractors')->group(function () {
         Route::get('/subcontractor-products', [SubcontractorProductController::class, 'index'])
@@ -337,6 +421,7 @@ Route::middleware(['auth', 'admin', 'activity'])->group(function () {
         Route::patch('/orders/{order}/production', [OrderController::class, 'updateProduction'])
             ->name('orders.production.update');
         Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
+        Route::get('/completed-orders', [OrderController::class, 'completed'])->name('completed-orders.index');
         Route::get('/orders/{order}', [OrderController::class, 'show'])
             ->whereNumber('order')
             ->name('orders.show');

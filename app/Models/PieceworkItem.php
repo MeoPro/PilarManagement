@@ -10,9 +10,11 @@ class PieceworkItem extends Model
     protected $fillable = [
         'employee_id',
         'order_item_id',
+        'work_stage',
         'piecework_assignment_id',
         'product_name',
         'quantity',
+        'quality_result',
         'unit_price',
         'line_total',
         'target_deadline',
@@ -22,6 +24,7 @@ class PieceworkItem extends Model
     {
         return [
             'quantity' => 'integer',
+            'quality_result' => 'string',
             'unit_price' => 'decimal:2',
             'line_total' => 'decimal:2',
             'target_deadline' => 'date',

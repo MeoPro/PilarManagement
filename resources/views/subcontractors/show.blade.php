@@ -1,11 +1,11 @@
 @extends('layouts.admin')
 
-@section('title', 'Detail Subkontraktor')
+@section('title', 'Detail Subcon')
 
 @section('content')
     <div class="page-heading">
         <div>
-            <p class="page-eyebrow">Pilar Factory / Subkontraktor</p>
+            <p class="page-eyebrow">Pilar Factory / Subcon</p>
             <h1>{{ $subcontractor->name }}</h1>
             <p>{{ $subcontractor->is_active ? 'Aktif' : 'Nonaktif' }} · {{ $subcontractor->phone ?? 'Nomor telepon belum diisi' }} · {{ $subcontractor->email ?? 'Email belum diisi' }}</p>
             <p class="muted">Barang dihitung selesai saat status produk Distribusi. Order tuntas jika semua produk yang ditugaskan ke subcon ini berstatus Distribusi.</p>
@@ -37,6 +37,16 @@
     @endif
 
     <div class="order-summary-grid subcontractor-summary">
+        <article class="order-summary-card">
+            <span>Jumlah Karyawan</span>
+            <strong>{{ number_format($subcontractor->employee_count) }}</strong>
+        </article>
+        @php($capacityLimit = (int) $subcontractor->employee_count * (int) $monthlyCapacityPerEmployee)
+        @php($capacityUsed = (int) round((float) $subcontractor->active_capacity))
+        <article class="order-summary-card is-pending">
+            <span>Kapasitas Produksi Bulanan</span>
+            <strong>Rp {{ number_format($capacityUsed, 0, ',', '.') }} / Rp {{ number_format($capacityLimit, 0, ',', '.') }}</strong>
+        </article>
         <article class="order-summary-card is-completed">
             <span>Keberhasilan Produk</span>
             <strong>{{ number_format($subcontractor->success_percentage, 1, ',', '.') }}%</strong>
@@ -115,7 +125,7 @@
                                 @else
                                     {{ $item->order->order_id }}
                                 @endif
-                                <small>{{ $item->order->deadline?->format('d/m/Y') ?? 'Tanpa deadline' }}</small>
+                                <small>{{ $item->order->deadline?->format('M d Y') ?? 'Tanpa deadline' }}</small>
                             </td>
                             <td>{{ $item->product }}</td>
                             <td>{{ $item->category?->name ?? '—' }}</td>

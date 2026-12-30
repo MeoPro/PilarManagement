@@ -4,13 +4,15 @@ const formatNumber = new Intl.NumberFormat('id-ID', {
 
 const parseMoney = (value) => Number(value.replace(/,/g, '')) || 0;
 
-const formatMoneyInput = (input) => {
+const formatMoneyInput = (input, trimTrailingZeroes = false) => {
     const parts = input.value.replace(/[^\d.]/g, '').split('.');
     const whole = parts.shift() ?? '';
     const fraction = parts.join('').slice(0, 2);
+    const displayFraction = trimTrailingZeroes ? fraction.replace(/0+$/, '') : fraction;
+    const keepDecimal = input.value.includes('.') && (!trimTrailingZeroes || displayFraction !== '');
 
     input.value = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-        + (input.value.includes('.') ? `.${fraction}` : '');
+        + (keepDecimal ? `.${displayFraction}` : '');
 };
 
 const utcDateValue = (value) => {
@@ -88,7 +90,7 @@ const initializeAssignmentForms = () => {
 
         form.addEventListener('input', (event) => {
             if (event.target === priceInput) {
-                formatMoneyInput(priceInput);
+                formatMoneyInput(priceInput, true);
             }
 
             updateTotal();
@@ -132,7 +134,7 @@ const initializePieceworkItems = () => {
                     deadlineControl.dataset.deadlineLocked = 'true';
                     if (selectedTask.dataset.unitPrice) {
                         priceInput.value = selectedTask.dataset.unitPrice;
-                        formatMoneyInput(priceInput);
+                        formatMoneyInput(priceInput, true);
                         priceInput.readOnly = true;
                     }
                 } else {
@@ -191,7 +193,11 @@ const initializePieceworkItems = () => {
                         priceInput.readOnly = false;
                     }
                 } else {
-                    quantityInput.removeAttribute('max');
+                    const available = Number(selectedProduct.dataset.available) || 0;
+                    quantityInput.max = String(available);
+                    if (Number(quantityInput.value) > available) {
+                        quantityInput.value = String(available);
+                    }
                     deadlineControl.dataset.deadlineLocked = 'false';
                     priceInput.readOnly = false;
                 }
@@ -256,6 +262,10 @@ const initializePieceworkItems = () => {
             const row = list.querySelector('[data-piecework-item]').cloneNode(true);
             row.querySelector('[name$="[product_name]"]').value = '';
             row.querySelector('[name$="[quantity]"]').value = '1';
+            const qualitySelect = row.querySelector('[name$="[quality_result]"]');
+            if (qualitySelect) {
+                qualitySelect.value = 'Bagus';
+            }
             row.querySelector('[name$="[unit_price]"]').value = '';
             row.querySelector('[name$="[target_deadline]"]').value = '';
             const deadlineControl = row.querySelector('[data-deadline-control]');
@@ -393,12 +403,43 @@ const initializeFactoryPieceworkAssignmentForms = () => {
     });
 };
 
+const initializeFactoryBoronganAssignmentForms = () => {
+    document.querySelectorAll('[data-factory-borongan-assignment-form]').forEach((form) => {
+        if (form.dataset.factoryBoronganInitialized === 'true') {
+            return;
+        }
+
+        const deadline = form.querySelector('[data-factory-borongan-deadline]');
+        const warning = form.querySelector('[data-order-deadline-warning]');
+        if (!(deadline instanceof HTMLInputElement) || !(warning instanceof HTMLElement)) {
+            return;
+        }
+
+        form.dataset.factoryBoronganInitialized = 'true';
+        const orderDeadline = form.dataset.orderDeadline ?? '';
+        const updateWarning = () => {
+            warning.hidden = orderDeadline === '' || deadline.value <= orderDeadline;
+        };
+
+        deadline.addEventListener('input', updateWarning);
+        deadline.addEventListener('change', updateWarning);
+        updateWarning();
+    });
+};
+
 const initializePieceworkForms = () => {
     document.querySelectorAll('[data-deadline-control]').forEach(initializeDeadlineControl);
     initializeAssignmentForms();
     initializePieceworkItems();
     initializeFactoryPieceworkAssignmentForms();
+    initializeFactoryBoronganAssignmentForms();
 };
 
 document.addEventListener('pilar:navigated', initializePieceworkForms);
+document.addEventListener('focusout', (event) => {
+    if (event.target instanceof HTMLInputElement
+        && event.target.matches('[data-piecework-price], [data-factory-piecework-price]')) {
+        formatMoneyInput(event.target, true);
+    }
+});
 initializePieceworkForms();

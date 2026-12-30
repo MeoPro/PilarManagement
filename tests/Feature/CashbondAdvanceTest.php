@@ -120,3 +120,46 @@ it('does not expose or allow cashbond advances for employees outside the admin u
     $this->assertDatabaseCount('cashbond_advances', 0);
     expect((float) $employee->fresh()->cashbond)->toBe(0.0);
 });
+
+it('separates employees with outstanding debt from cashbond history', function () {
+    $this->travelTo('2026-11-16 10:00:00');
+    $admin = User::factory()->admin()->create();
+    $debtor = Employee::factory()->create([
+        'full_name' => 'Employee With Cashbond Debt',
+        'business_unit' => User::UNIT_BALI,
+        'cashbond' => 50000,
+        'started_at' => '2026-11-02',
+    ]);
+    $employeeWithoutDebt = Employee::factory()->create([
+        'full_name' => 'Employee Without Cashbond Debt',
+        'business_unit' => User::UNIT_BALI,
+        'cashbond' => 0,
+        'started_at' => '2026-11-02',
+    ]);
+    CashbondAdvance::create([
+        'employee_id' => $debtor->id,
+        'recorded_by_id' => $admin->id,
+        'advance_date' => '2026-11-10',
+        'salary_earned' => 100000,
+        'amount' => 50000,
+        'balance_after' => 50000,
+    ]);
+
+    $this->actingAs($admin)
+        ->get(route('admin.cashbond.index'))
+        ->assertSeeText('Karyawan dengan Piutang')
+        ->assertSeeText('Employee With Cashbond Debt')
+        ->assertSeeText('Rp 50.000')
+        ->assertDontSee('<td>Employee Without Cashbond Debt</td>', false)
+        ->assertDontSeeText('Gaji terkumpul saat pinjaman')
+        ->assertSeeText('Catat Cashbond');
+
+    $this->get(route('admin.cashbond.index', ['view' => 'history']))
+        ->assertSeeText('Riwayat Cashbond')
+        ->assertSeeText('Gaji terkumpul saat pinjaman')
+        ->assertSeeText('Employee With Cashbond Debt')
+        ->assertDontSeeText('Karyawan dengan Piutang')
+        ->assertDontSeeText('Piutang tersisa')
+        ->assertDontSeeText('Catat Cashbond')
+        ->assertDontSeeText($employeeWithoutDebt->full_name);
+});

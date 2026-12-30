@@ -1,7 +1,10 @@
 <?php
 
+use App\Models\Category;
 use App\Models\Employee;
 use App\Models\EmployeeAttendance;
+use App\Models\Guest;
+use App\Models\Order;
 use App\Models\PieceworkAssignment;
 use App\Models\PieceworkItem;
 use App\Models\User;
@@ -98,7 +101,64 @@ it('updates dashboard averages when the employee type filter changes', function 
         ->assertSeeText('Dashboard Borongan')
         ->assertDontSeeText('Dashboard Harian')
         ->assertSeeText('50,0%')
-        ->assertSeeText('Dashboard Performa Karyawan');
+        ->assertSeeText('Performa Karyawan');
+});
+
+it('separates PF units shipped and PB units sent to guests from employee performance', function () {
+    $this->travelTo('2026-11-20 15:00:00');
+    $category = Category::factory()->create(['name' => 'Kursi']);
+    $guest = Guest::create(['name' => 'Unit Performance Guest']);
+    $order = Order::create([
+        'order_id' => 'UNIT-PERFORMANCE-ORDER',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'total_order' => 625000,
+        'status' => 'Ready',
+    ]);
+    $item = $order->items()->create([
+        'product' => 'Unit Performance Chair',
+        'category_id' => $category->id,
+        'qty' => 5,
+        'price' => 125000,
+        'source' => 'Order',
+        'status' => 'Ready',
+        'factory_handover_at' => '2026-11-02 10:00:00',
+        'factory_shipped_quantity' => 2,
+        'quality_good_quantity' => 5,
+        'pb_accepted_at' => '2026-11-03 10:00:00',
+        'customer_shipped_quantity' => 3,
+    ]);
+    $order->events()->create([
+        'order_item_id' => $item->id,
+        'type' => 'customer_shipped',
+        'title' => 'Produk dikirim ke tamu',
+        'description' => 'UNIT-PERFORMANCE-ORDER - Unit Performance Chair: 3 unit dikirim ke tamu.',
+        'quantity' => 3,
+        'occurred_at' => '2026-11-04 10:00:00',
+    ]);
+    $factoryAdmin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['performance'],
+    ]);
+    $baliAdmin = User::factory()->admin()->create([
+        'accessible_menus' => ['performance'],
+    ]);
+
+    $this->actingAs($factoryAdmin)
+        ->get(route('admin.performance.index', ['month' => '2026-11']))
+        ->assertSeeText('Performa Unit Usaha')
+        ->assertSeeText('Pengiriman PF ke PB')
+        ->assertSeeText('Total unit terkirim PF bulan ini')
+        ->assertSeeText('2 unit')
+        ->assertSeeText('Performa Karyawan')
+        ->assertDontSeeText('Penjualan PB ke Tamu');
+
+    $this->actingAs($baliAdmin)
+        ->get(route('admin.performance.index', ['month' => '2026-11']))
+        ->assertSeeText('Penjualan PB ke Tamu')
+        ->assertSeeText('Total unit terjual PB bulan ini')
+        ->assertSeeText('3 unit')
+        ->assertSeeText('Performa Karyawan')
+        ->assertDontSeeText('Pengiriman PF ke PB');
 });
 
 it('shows Alpa and Izin shares based on recorded and unrecorded attendance sessions', function () {
@@ -255,6 +315,77 @@ it('shows Bali Borongan performance for jobs assigned in the selected month', fu
         ->assertDontSeeText('Rata-rata Alpa');
 });
 
+it('treats input-error cancellations as neutral and keeps employee-caused cancellations in performance', function (
+    string $reason,
+    string $expectedCompletion,
+    string $expectedTarget,
+    ?string $expectedOnTime,
+) {
+    $this->travelTo('2026-11-20 15:00:00');
+    $admin = User::factory()->admin()->create([
+        'accessible_menus' => ['attendance', 'performance'],
+    ]);
+    $employee = Employee::factory()->create([
+        'full_name' => 'Cancellation Performance Worker',
+        'business_unit' => User::UNIT_BALI,
+        'employee_type' => 'Borongan',
+        'started_at' => '2026-11-02',
+    ]);
+    $issueQuantity = $reason === 'kesalahan_input' ? 0 : 2;
+    $assignment = PieceworkAssignment::create([
+        'employee_id' => $employee->id,
+        'assigned_by_id' => $admin->id,
+        'cancelled_by_id' => $admin->id,
+        'product_name' => 'Cancellation Performance Chair',
+        'target_quantity' => 10,
+        'cancelled_quantity' => 2,
+        'cancelled_quantity_with_issue' => $issueQuantity,
+        'cancellation_reason' => $reason,
+        'target_deadline' => '2026-11-15',
+        'cancelled_at' => '2026-11-18 15:00:00',
+    ]);
+    PieceworkItem::create([
+        'employee_id' => $employee->id,
+        'piecework_assignment_id' => $assignment->id,
+        'product_name' => $assignment->product_name,
+        'quantity' => 8,
+        'unit_price' => 1000,
+        'line_total' => 8000,
+        'target_deadline' => '2026-11-15',
+    ]);
+
+    $response = $this->actingAs($admin)
+        ->get(route('admin.performance.index', [
+            'month' => '2026-11',
+            'employee_type' => 'Borongan',
+        ]))
+        ->assertSeeText($expectedCompletion)
+        ->assertSeeText($expectedTarget);
+
+    if ($expectedOnTime !== null) {
+        $response->assertSeeText($expectedOnTime);
+    }
+})->with([
+    'input errors do not affect performance' => [
+        'kesalahan_input',
+        '100,0% produk selesai',
+        '8 / 8 produk',
+        null,
+    ],
+    'absence remains a performance issue' => [
+        'tidak_hadir',
+        '80,0% produk selesai',
+        '8 / 10 produk',
+        '0,0% tepat waktu',
+    ],
+    'slow work remains a performance issue' => [
+        'pengerjaan_lama',
+        '80,0% produk selesai',
+        '8 / 10 produk',
+        '0,0% tepat waktu',
+    ],
+]);
+
 it('shows PF borongan production progress and wages instead of attendance percentages', function () {
     $this->travelTo('2026-11-16 15:00:00');
     $admin = User::factory()->factoryAdmin()->create([
@@ -294,7 +425,7 @@ it('shows PF borongan production progress and wages instead of attendance percen
         ->get(route('admin.performance.index', ['month' => '2026-11']))
         ->assertSeeText('25,0% target jumlah')
         ->assertSeeText('2 / 8 unit')
-        ->assertSeeText('Hasil borongan: Rp 75.000')
+        ->assertSeeText('Hasil borongan: Rp 75,000')
         ->assertSeeText('3,8% hadir')
         ->assertDontSeeText('Kehadiran Bulan Ini');
 });

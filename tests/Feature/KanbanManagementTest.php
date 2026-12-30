@@ -145,7 +145,7 @@ test('admin sees an alert for an owner task until opening the Kanban board', fun
     expect($task->fresh()->read_at)->not->toBeNull();
 });
 
-test('daily boards archive previous tasks and record attendance again when an admin adds a task', function () {
+test('daily boards carry forward unfinished tasks and archive completed tasks', function () {
     $this->travelTo('2026-11-16 08:30:00');
     $owner = User::factory()->owner()->create();
     $admin = User::factory()->admin()->create();
@@ -157,10 +157,39 @@ test('daily boards archive previous tasks and record attendance again when an ad
         ->assertRedirect(route('kanban.index'));
 
     $this->assertDatabaseHas('kanban_tasks', ['title' => 'Nov 16 activity']);
-    expect(KanbanTask::query()
+    $carriedTask = KanbanTask::query()
         ->where('title', 'Nov 16 activity')
+        ->firstOrFail();
+    expect($carriedTask->task_date->toDateString())->toBe('2026-11-16');
+    $carriedTask->update(['status' => 'proses']);
+    AdminAttendance::query()
+        ->where('user_id', $admin->id)
         ->firstOrFail()
-        ->task_date->toDateString())->toBe('2026-11-16');
+        ->update(['checked_out_at' => now()]);
+    KanbanTask::factory()
+        ->for($admin, 'assignee')
+        ->for($owner, 'creator')
+        ->create([
+            'task_date' => '2026-11-16',
+            'title' => 'Nov 16 legacy incomplete task',
+            'status' => 'belum_selesai',
+        ]);
+    KanbanTask::factory()
+        ->for($admin, 'assignee')
+        ->for($owner, 'creator')
+        ->create([
+            'task_date' => '2026-11-16',
+            'title' => 'Nov 16 completed task',
+            'status' => 'selesai',
+        ]);
+    KanbanTask::factory()
+        ->for($admin, 'assignee')
+        ->for($owner, 'creator')
+        ->create([
+            'task_date' => '2026-11-16',
+            'title' => 'Nov 16 cancelled task',
+            'status' => 'batal',
+        ]);
     $this->assertDatabaseCount('admin_attendances', 1);
 
     $this->travelTo('2026-11-17 08:30:00');
@@ -170,14 +199,21 @@ test('daily boards archive previous tasks and record attendance again when an ad
 
     $this->get(route('kanban.index'))
         ->assertSeeText('Nov 17 activity')
-        ->assertDontSeeText('Nov 16 activity');
+        ->assertSeeText('Nov 16 activity')
+        ->assertSeeText('Nov 16 legacy incomplete task')
+        ->assertDontSeeText('Nov 16 completed task')
+        ->assertDontSeeText('Nov 16 cancelled task');
 
     $this->assertDatabaseCount('admin_attendances', 2);
     $this->assertDatabaseHas('kanban_tasks', ['title' => 'Nov 16 activity']);
+    $this->patchJson(route('kanban.tasks.status', $carriedTask), ['status' => 'batal'])
+        ->assertJsonPath('task.status', 'batal');
 
     $this->actingAs($owner)
         ->get(route('kanban.index', ['task_date' => '2026-11-16']))
         ->assertSeeText('Nov 16 activity')
+        ->assertSeeText('Nov 16 completed task')
+        ->assertSeeText('Nov 16 cancelled task')
         ->assertDontSeeText('Nov 17 activity')
         ->assertSeeText('hanya-baca');
 
@@ -305,7 +341,7 @@ test('Kanban closes at 20:00 and blocks further admin changes', function () {
         ->assertForbidden();
 });
 
-test('Kanban status changes require photos and retain history after photo cleanup', function () {
+test('Kanban transitions only require evidence for completed tasks and retain history after photo cleanup', function () {
     Storage::fake('local');
     $this->travelTo('2026-11-16 08:30:00');
     $admin = User::factory()->admin()->create();
@@ -316,22 +352,20 @@ test('Kanban status changes require photos and retain history after photo cleanu
     $task = KanbanTask::query()->where('title', 'Evidence task')->firstOrFail();
 
     $this->patchJson(route('kanban.tasks.status', $task), ['status' => 'proses'])
-        ->assertInvalid(['photo']);
-    $this->assertDatabaseHas('kanban_tasks', [
-        'id' => $task->id,
-        'status' => 'plan',
-    ]);
-
-    $this->patch(route('kanban.tasks.status', $task), [
-        'status' => 'proses',
-        'photo' => UploadedFile::fake()->create('in-progress.jpg', 100, 'image/jpeg'),
-    ], ['Accept' => 'application/json'])
+        ->assertJsonPath('task.status', 'proses')
         ->assertJsonPath('task.status_change.to_status_label', 'Proses');
     $processChange = KanbanTaskStatusChange::query()
         ->where('kanban_task_id', $task->id)
         ->where('to_status', 'proses')
         ->firstOrFail();
-    Storage::disk('local')->assertExists($processChange->photo_path);
+    expect($processChange->photo_path)->toBeNull();
+
+    $this->patchJson(route('kanban.tasks.status', $task), ['status' => 'selesai'])
+        ->assertInvalid(['photo']);
+    $this->assertDatabaseHas('kanban_tasks', [
+        'id' => $task->id,
+        'status' => 'proses',
+    ]);
 
     $this->patch(route('kanban.tasks.status', $task), [
         'status' => 'selesai',
@@ -360,6 +394,91 @@ test('Kanban status changes require photos and retain history after photo cleanu
     $this->actingAs($otherAdmin)
         ->get(route('kanban.status-changes.photo', $photoChange))
         ->assertNotFound();
+});
+
+test('Kanban removes the incomplete status and allows cancellation without evidence', function () {
+    $this->travelTo('2026-11-16 08:30:00');
+    $admin = User::factory()->admin()->create();
+    $this->actingAs($admin)
+        ->post(route('kanban.tasks.store'), ['title' => 'Incomplete task'])
+        ->assertRedirect(route('kanban.index'));
+    $incompleteTask = KanbanTask::query()->where('title', 'Incomplete task')->firstOrFail();
+    $this->get(route('kanban.index'))
+        ->assertDontSeeText('Belum selesai')
+        ->assertDontSeeText('Tertunda');
+
+    $this->patchJson(route('kanban.tasks.status', $incompleteTask), ['status' => 'belum_selesai'])
+        ->assertInvalid(['status']);
+    $this->assertDatabaseHas('kanban_tasks', [
+        'id' => $incompleteTask->id,
+        'status' => 'plan',
+    ]);
+
+    $this->post(route('kanban.tasks.store'), ['title' => 'Cancelled task'])
+        ->assertRedirect(route('kanban.index'));
+    $cancelledTask = KanbanTask::query()->where('title', 'Cancelled task')->firstOrFail();
+    $this->patchJson(route('kanban.tasks.status', $cancelledTask), ['status' => 'batal'])
+        ->assertJsonPath('task.status', 'batal');
+
+    $this->assertDatabaseHas('kanban_task_status_changes', [
+        'kanban_task_id' => $cancelledTask->id,
+        'to_status' => 'batal',
+        'photo_path' => null,
+    ]);
+});
+
+test('reopening a completed Kanban task requires a reason but no photo', function () {
+    Storage::fake('local');
+    $this->travelTo('2026-11-16 08:30:00');
+    $admin = User::factory()->admin()->create();
+    $this->actingAs($admin)
+        ->post(route('kanban.tasks.store'), ['title' => 'Reopened task'])
+        ->assertRedirect(route('kanban.index'));
+    $task = KanbanTask::query()->where('title', 'Reopened task')->firstOrFail();
+
+    $this->patchJson(route('kanban.tasks.status', $task), ['status' => 'proses'])
+        ->assertJsonPath('task.status', 'proses');
+    $this->patch(route('kanban.tasks.status', $task), [
+        'status' => 'selesai',
+        'photo' => UploadedFile::fake()->create('completed.jpg', 100, 'image/jpeg'),
+    ], ['Accept' => 'application/json'])->assertJsonPath('task.status', 'selesai');
+
+    $this->patchJson(route('kanban.tasks.status', $task), ['status' => 'proses'])
+        ->assertInvalid(['reason']);
+    $this->assertDatabaseHas('kanban_tasks', ['id' => $task->id, 'status' => 'selesai']);
+
+    $this->patchJson(route('kanban.tasks.status', $task), [
+        'status' => 'proses',
+        'reason' => 'Perlu diperbaiki sebelum dikirim.',
+    ])
+        ->assertJsonPath('task.status', 'proses')
+        ->assertJsonPath('task.is_reopened', true)
+        ->assertJsonPath('task.status_change.reason', 'Perlu diperbaiki sebelum dikirim.')
+        ->assertJsonPath('task.status_change.photo_url', null);
+
+    $this->assertDatabaseHas('kanban_task_status_changes', [
+        'kanban_task_id' => $task->id,
+        'from_status' => 'selesai',
+        'to_status' => 'proses',
+        'photo_path' => null,
+        'reason' => 'Perlu diperbaiki sebelum dikirim.',
+    ]);
+
+    $this->get(route('kanban.index'))
+        ->assertSee('kanban-task-status-label is-reopened', false)
+        ->assertSeeText('Alasan: Perlu diperbaiki sebelum dikirim.');
+
+    $this->patch(route('kanban.tasks.status', $task), [
+        'status' => 'selesai',
+        'photo' => UploadedFile::fake()->create('completed-again.jpg', 100, 'image/jpeg'),
+    ], ['Accept' => 'application/json'])
+        ->assertJsonPath('task.is_reopened', false);
+    $this->patchJson(route('kanban.tasks.status', $task), [
+        'status' => 'plan',
+        'reason' => 'Tugas perlu disusun ulang.',
+    ])
+        ->assertJsonPath('task.status', 'plan')
+        ->assertJsonPath('task.is_reopened', true);
 });
 
 test('session photos are separate, visible in the owner daily report, and pruned after a month', function () {

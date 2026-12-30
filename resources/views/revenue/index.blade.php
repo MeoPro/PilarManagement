@@ -5,27 +5,31 @@
 @section('content')
     <div class="page-heading">
         <div>
-            <p class="page-eyebrow">Finance · {{ $businessUnitLabel }}</p>
+            <p class="page-eyebrow">Finance · {{ $isFactoryUnit ? 'Keuangan' : $businessUnitLabel }}</p>
             <h1>Omzet dan Arus Kas</h1>
             <p>
                 @if($isCombinedView)
                     Ringkasan PB dan PF dalam satu tampilan. Penjualan PF ke PB ditampilkan sebagai transaksi internal terpisah dan tidak dihitung dua kali pada total gabungan.
                 @elseif($isFactoryUnit)
-                    Nilai order PF dipisahkan dari omzet aktual; omzet aktual dihitung sesuai jumlah yang diterima PB.
+                    Total order bulan ini dihitung dari harga yang tercatat dikalikan jumlah pesanan.
                 @else
                     Pemasukan dicatat menurut tanggal pembayaran diterima, bukan tanggal order dibuat.
                 @endif
             </p>
         </div>
-        @if(auth()->user()->isOwner())
-            @if($isCombinedView)
-                <a class="btn" href="{{ route('revenue.index', ['from' => $fromDate, 'to' => $toDate]) }}">Lihat unit aktif</a>
-            @else
-                <a class="btn" href="{{ route('revenue.index', ['from' => $fromDate, 'to' => $toDate, 'view' => 'combined']) }}">Omzet Gabungan PB + PF</a>
-            @endif
-        @endif
-        @if(auth()->user()->canAccessMenu('expenses'))
-            <a class="btn btn-primary" href="{{ route('expenses.create') }}">+ Catat Pengeluaran</a>
+        @if(auth()->user()->isOwner() || auth()->user()->canAccessMenu('expenses'))
+            <div class="page-heading-actions revenue-heading-actions">
+                @if(auth()->user()->isOwner())
+                    @if($isCombinedView)
+                        <a class="btn" href="{{ route('revenue.index', ['from' => $fromDate, 'to' => $toDate]) }}">Lihat unit aktif</a>
+                    @else
+                        <a class="btn" href="{{ route('revenue.index', ['from' => $fromDate, 'to' => $toDate, 'view' => 'combined']) }}">Omzet Gabungan</a>
+                    @endif
+                @endif
+                @if(auth()->user()->canAccessMenu('expenses'))
+                    <a class="btn btn-primary" href="{{ route('expenses.create') }}">+ Catat Pengeluaran</a>
+                @endif
+            </div>
         @endif
     </div>
 
@@ -37,10 +41,10 @@
         @if($isCombinedView)
             <input type="hidden" name="view" value="combined">
         @endif
-        <label for="revenue-from">Tanggal mulai
+        <label class="revenue-filter-field" for="revenue-from">Tanggal mulai
             <input id="revenue-from" type="date" name="from" value="{{ $fromDate }}">
         </label>
-        <label for="revenue-to">Sampai
+        <label class="revenue-filter-field" for="revenue-to">Sampai
             <input id="revenue-to" type="date" name="to" value="{{ $toDate }}">
         </label>
         <button type="submit" class="btn">Terapkan</button>
@@ -72,14 +76,9 @@
             </article>
         @elseif($isFactoryUnit)
             <article class="revenue-summary-card is-monthly-orders">
-                <span>Nilai order PF ke PB</span>
+                <span>Total order bulan ini</span>
                 <strong>Rp {{ number_format($factoryOrderValueTotal, 0, ',', '.') }}</strong>
-                <small>Harga PF per unit × jumlah order; nilai ini belum dihitung sebagai omzet aktual</small>
-            </article>
-            <article class="revenue-summary-card is-incoming">
-                <span>Omzet terealisasi PF ke PB</span>
-                <strong>Rp {{ number_format($factorySaleTotal, 0, ',', '.') }}</strong>
-                <small>Harga PF per unit × jumlah produk yang diterima PB</small>
+                <small>Harga jual per unit × seluruh jumlah pesanan bulan ini</small>
             </article>
         @else
             <article class="revenue-summary-card is-monthly-orders">
@@ -106,9 +105,9 @@
         </article>
         @if($isFactoryUnit)
             <article class="revenue-summary-card is-net">
-                <span>Hasil bersih PF</span>
+                <span>Hasil bersih</span>
                 <strong>Rp {{ number_format($factoryNetRevenue, 0, ',', '.') }}</strong>
-                <small>Omzet PF ke PB dikurangi seluruh uang keluar pada rentang ini</small>
+                <small>Total order bulan ini dikurangi seluruh uang keluar pada rentang ini</small>
             </article>
         @endif
         <article class="revenue-summary-card is-cash-net">
@@ -147,6 +146,8 @@
                 <p>
                     @if($isCombinedView)
                         Pembayaran eksternal, penjualan internal PF ke PB, nilai order, dan pengeluaran sesuai tanggal transaksi.
+                    @elseif($isFactoryUnit)
+                        Nilai order, pemasukan, dan pengeluaran sesuai tanggal pencatatan.
                     @else
                         Pembayaran, nilai order PF, omzet terealisasi, dan pengeluaran sesuai tanggal transaksi.
                     @endif
@@ -169,7 +170,7 @@
                 <tbody>
                     @forelse($transactions as $transaction)
                         <tr>
-                            <td>{{ \Illuminate\Support\Carbon::parse($transaction->transaction_date, auth()->user()->timezone())->format('d/m/Y') }}</td>
+                            <td>{{ \Illuminate\Support\Carbon::parse($transaction->transaction_date, auth()->user()->timezone())->format('M d Y') }}</td>
                             <td>
                                 <span class="revenue-direction-badge {{ $transaction->direction === 'Masuk' ? 'is-incoming' : ($transaction->direction === 'Internal' ? 'is-internal' : (in_array($transaction->direction, ['Omzet', 'Order'], true) ? 'is-revenue' : 'is-outgoing')) }}">
                                     {{ $transaction->direction }} · {{ $transaction->category }}
@@ -190,7 +191,7 @@
                                     <small>Periode {{ $transaction->reference }}</small>
                                 @endif
                                 @if($transaction->direction === 'Order')
-                                    <small>Nilai order, belum dihitung sebagai omzet aktual</small>
+                                    <small>Harga jual per unit × jumlah pesanan</small>
                                 @endif
                             </td>
                             <td>{{ $transaction->note ?? '—' }}</td>

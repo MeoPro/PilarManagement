@@ -8,14 +8,24 @@
         <div>
             <p class="page-eyebrow">Operasional</p>
             <h1>{{ $heading }}</h1>
-            <p>Gaji harian, lembur, dan borongan ditampilkan terpisah; pembayaran Harian mencakup gaji harian dan lembur.</p>
+            <p>
+                @if($salaryType === 'Tukang')
+                    Gaji Tukang dihitung dari nilai hasil produksi yang sudah dicatat.
+                @else
+                    Gaji harian, lembur, borongan, dan Tukang ditampilkan terpisah; pembayaran Harian mencakup gaji harian dan lembur.
+                @endif
+            </p>
         </div>
         <a class="btn" href="{{ route('admin.attendance.index', $salaryType ? ['work_type' => $salaryType] : []) }}">Buka Absensi {{ $salaryType }}</a>
     </div>
 
-    <nav class="attendance-type-tabs" aria-label="Jenis penggajian">
-        <a class="btn {{ $salaryType === 'Harian' ? 'primary' : '' }}" href="{{ route('admin.payroll.index', ['period' => $period, 'business_unit' => $unitFilter, 'salary_type' => 'Harian']) }}">Harian</a>
-        <a class="btn {{ $salaryType === 'Borongan' ? 'primary' : '' }}" href="{{ route('admin.payroll.index', ['period' => $period, 'business_unit' => $unitFilter, 'salary_type' => 'Borongan']) }}">Borongan</a>
+    <nav class="attendance-type-tabs employee-filter-tabs work-filter-tabs" aria-label="Jenis penggajian">
+        <a class="employee-filter-tab {{ $salaryType === '' ? 'is-active' : '' }}" href="{{ route('admin.payroll.index', ['period' => $period, 'business_unit' => $unitFilter]) }}" @if($salaryType === '') aria-current="page" @endif>Semua</a>
+        <a class="employee-filter-tab {{ $salaryType === 'Harian' ? 'is-active' : '' }}" href="{{ route('admin.payroll.index', ['period' => $period, 'business_unit' => $unitFilter, 'salary_type' => 'Harian']) }}" @if($salaryType === 'Harian') aria-current="page" @endif>Harian</a>
+        <a class="employee-filter-tab {{ $salaryType === 'Borongan' ? 'is-active' : '' }}" href="{{ route('admin.payroll.index', ['period' => $period, 'business_unit' => $unitFilter, 'salary_type' => 'Borongan']) }}" @if($salaryType === 'Borongan') aria-current="page" @endif>Borongan</a>
+        @if($canViewTukang)
+            <a class="employee-filter-tab {{ $salaryType === 'Tukang' ? 'is-active' : '' }}" href="{{ route('admin.payroll.index', ['period' => $period, 'business_unit' => $unitFilter, 'salary_type' => 'Tukang']) }}" @if($salaryType === 'Tukang') aria-current="page" @endif>Tukang</a>
+        @endif
     </nav>
 
     @if(session('success'))
@@ -29,27 +39,31 @@
         </ul>
     @endif
 
-    <form action="{{ route('admin.payroll.index') }}" method="GET" class="search-form">
-        <label for="payroll-period">Bulan gaji</label>
-        <input id="payroll-period" type="month" name="period" value="{{ $period }}" max="{{ $localToday->format('Y-m') }}">
+    <form action="{{ route('admin.payroll.index') }}" method="GET" class="search-form payroll-period-filter">
+        <div class="filter-field">
+            <label for="payroll-period">Bulan gaji</label>
+            <input id="payroll-period" type="month" name="period" value="{{ $period }}" max="{{ $localToday->format('Y-m') }}">
+        </div>
         @if($salaryType !== '')
             <input type="hidden" name="salary_type" value="{{ $salaryType }}">
         @endif
         @if($canSelectUnit)
-            <label for="payroll-unit">Unit</label>
-            <select id="payroll-unit" name="business_unit">
-                <option value="">Semua Unit</option>
-                @foreach($businessUnits as $unit => $label)
-                    <option value="{{ $unit }}" @selected($unitFilter === $unit)>{{ $label }}</option>
-                @endforeach
-            </select>
+            <div class="filter-field">
+                <label for="payroll-unit">Unit</label>
+                <select id="payroll-unit" name="business_unit">
+                    <option value="">Semua Unit</option>
+                    @foreach($businessUnits as $unit => $label)
+                        <option value="{{ $unit }}" @selected($unitFilter === $unit)>{{ $label }}</option>
+                    @endforeach
+                </select>
+            </div>
         @endif
         <button class="btn" type="submit">Tampilkan</button>
     </form>
 
     <section class="order-summary-grid payroll-summary" aria-label="Ringkasan finance bulan ini">
         <article>
-            <span>Gaji belum dibayar periode {{ $periodStart->format('m/Y') }}</span>
+            <span>Gaji belum dibayar periode {{ $periodStart->format('M Y') }}</span>
             <strong>Rp {{ number_format($unpaidSalaryTotal, 0, ',', '.') }}</strong>
         </article>
         <article>
@@ -66,7 +80,7 @@
         </article>
     </section>
 
-    <p class="muted">Periode {{ $periodStart->format('d/m/Y') }}–{{ $periodEnd->format('d/m/Y') }}. Cashbond otomatis dipotong dari gaji yang dibayarkan sampai maksimal seluruh jumlah gaji tersebut.</p>
+    <p class="muted">Periode {{ $periodStart->format('M d Y') }}–{{ $periodEnd->format('M d Y') }}. Cashbond otomatis dipotong dari gaji yang dibayarkan sampai maksimal seluruh jumlah gaji tersebut.</p>
 
     <div class="table-wrapper">
         <table>
@@ -83,6 +97,9 @@
                     @endif
                     @if($salaryType === '' || $salaryType === 'Borongan')
                         <th>Gaji Borongan</th>
+                    @endif
+                    @if($salaryType === 'Tukang')
+                        <th>Gaji Tukang</th>
                     @endif
                     <th>Sisa Gaji {{ $salaryType ?: 'Bulan Ini' }}</th>
                     <th>Cashbond</th>
@@ -103,6 +120,9 @@
                             <td>Rp {{ number_format($summary['overtime_pay_total'], 0, ',', '.') }}</td>
                         @endif
                         @if($salaryType === '' || $salaryType === 'Borongan')
+                            <td>Rp {{ number_format($summary['piecework_pay_total'], 0, ',', '.') }}</td>
+                        @endif
+                        @if($salaryType === 'Tukang')
                             <td>Rp {{ number_format($summary['piecework_pay_total'], 0, ',', '.') }}</td>
                         @endif
                         <td><strong>Rp {{ number_format($summary['salary_due'], 0, ',', '.') }}</strong></td>

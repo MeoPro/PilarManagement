@@ -29,7 +29,12 @@ class KanbanController extends Controller
         if (! $user->isOwner()) {
             $user->kanbanTasks()
                 ->whereNull('read_at')
-                ->whereDate('task_date', $taskDate)
+                ->where(function ($query) use ($taskDate): void {
+                    $query->whereDate('task_date', $taskDate)
+                        ->orWhere(fn ($query) => $query
+                            ->whereDate('task_date', '<', $taskDate)
+                            ->whereIn('status', ['proses', 'belum_selesai']));
+                })
                 ->update([
                     'read_at' => now(),
                     'updated_at' => now(),
@@ -64,11 +69,20 @@ class KanbanController extends Controller
                 $user->isOwner() && $selectedAdminId !== null,
                 fn ($query) => $query->where('assignee_id', $selectedAdminId),
             )
-            ->whereDate('task_date', $taskDate)
+            ->where(function ($query) use ($taskDate, $localToday): void {
+                $query->whereDate('task_date', $taskDate);
+
+                if ($taskDate === $localToday->toDateString()) {
+                    $query->orWhere(fn ($query) => $query
+                        ->whereDate('task_date', '<', $taskDate)
+                        ->whereIn('status', ['proses', 'belum_selesai']));
+                }
+            })
+            ->orderBy('task_date')
             ->orderBy('position')
             ->orderBy('id')
             ->get()
-            ->groupBy('status');
+            ->groupBy(fn (KanbanTask $task): string => $task->board_status);
         $isBoardClosed = ! $user->isOwner()
             && ($attendance?->checked_out_at !== null || ! AdminAttendance::isBoardOpen($localNow));
         $canCreateTask = $taskDate === $localToday->toDateString()

@@ -49,6 +49,19 @@ test('owner can view and update attendance schedules', function () {
     ]);
 });
 
+test('success messages are rendered as dismissible top toasts', function () {
+    $owner = User::factory()->owner()->create();
+
+    $this->actingAs($owner)
+        ->withSession(['success' => 'Sematan menu berhasil dilepas.'])
+        ->get(route('admin.attendance-schedule.edit'))
+        ->assertOk()
+        ->assertSee('data-flash-toast', false)
+        ->assertSee('role="status"', false)
+        ->assertSee('data-flash-toast-dismiss', false)
+        ->assertSeeText('Sematan menu berhasil dilepas.');
+});
+
 test('only owners can view or update attendance schedules', function () {
     $admin = User::factory()->admin()->create();
 

@@ -8,19 +8,29 @@
         <div>
             <p class="page-eyebrow">Operasional</p>
             <h1>{{ $heading }}</h1>
-            <p>Absensi Harian tersedia untuk karyawan Harian. Absensi Borongan PB hanya tersedia bagi karyawan yang jenis utamanya dan satu-satunya Borongan.</p>
+            @if($canRecordTukang)
+                <p>Tukang menyelesaikan tugas produksi dengan pemeriksaan kualitas, Borongan mengerjakan finishing, lalu Harian menyelesaikan setel sebelum produk masuk Proses Kirim.</p>
+            @else
+                <p>Borongan mengerjakan finishing, lalu Harian menyelesaikan setel sebelum produk masuk Proses Kirim.</p>
+            @endif
         </div>
         @if(auth()->user()->canAccessMenu('employees'))
             <a class="btn" href="{{ route('admin.employees.index') }}">Daftar Karyawan</a>
         @endif
     </div>
 
-    <nav class="attendance-type-tabs" aria-label="Jenis absensi">
-        <a class="btn {{ $workType === 'Harian' ? 'primary' : '' }}" href="{{ route('admin.attendance.index', ['work_type' => 'Harian', 'business_unit' => $unitFilter]) }}">Harian</a>
-        <a class="btn {{ $workType === 'Borongan' ? 'primary' : '' }}" href="{{ route('admin.attendance.index', ['work_type' => 'Borongan', 'business_unit' => $unitFilter]) }}">Borongan</a>
+    <nav class="attendance-type-tabs employee-filter-tabs work-filter-tabs" aria-label="Jenis absensi">
+        @if($canRecordTukang)
+            <a class="employee-filter-tab {{ $workType === 'Tukang' ? 'is-active' : '' }}" href="{{ route('admin.attendance.index', ['work_type' => 'Tukang', 'business_unit' => $unitFilter]) }}" @if($workType === 'Tukang') aria-current="page" @endif>Tukang</a>
+            <a class="employee-filter-tab {{ $workType === 'Borongan' ? 'is-active' : '' }}" href="{{ route('admin.attendance.index', ['work_type' => 'Borongan', 'business_unit' => $unitFilter]) }}" @if($workType === 'Borongan') aria-current="page" @endif>Borongan</a>
+            <a class="employee-filter-tab {{ $workType === 'Harian' ? 'is-active' : '' }}" href="{{ route('admin.attendance.index', ['work_type' => 'Harian', 'business_unit' => $unitFilter]) }}" @if($workType === 'Harian') aria-current="page" @endif>Harian</a>
+        @else
+            <a class="employee-filter-tab {{ $workType === 'Harian' ? 'is-active' : '' }}" href="{{ route('admin.attendance.index', ['work_type' => 'Harian', 'business_unit' => $unitFilter]) }}" @if($workType === 'Harian') aria-current="page" @endif>Harian</a>
+            <a class="employee-filter-tab {{ $workType === 'Borongan' ? 'is-active' : '' }}" href="{{ route('admin.attendance.index', ['work_type' => 'Borongan', 'business_unit' => $unitFilter]) }}" @if($workType === 'Borongan') aria-current="page" @endif>Borongan</a>
+        @endif
     </nav>
 
-    <p class="muted">Absensi hari ini: {{ $localNow->format('d/m/Y') }} {{ $timezoneLabel }}</p>
+    <p class="muted">Absensi hari ini: {{ $localNow->format('M d Y') }} {{ $timezoneLabel }}</p>
 
     @if(session('success'))
         <p class="message" role="status">{{ session('success') }}</p>
@@ -34,7 +44,7 @@
     <p class="message" data-attendance-feedback role="status" aria-live="polite" hidden></p>
 
     @if($canSelectUnit)
-        <form action="{{ route('admin.attendance.index') }}" method="GET" class="search-form">
+        <form action="{{ route('admin.attendance.index') }}" method="GET" class="search-form attendance-unit-filter">
             @if($workType !== '')
                 <input type="hidden" name="work_type" value="{{ $workType }}">
             @endif
@@ -46,6 +56,48 @@
             </select>
             <button type="submit" class="btn">Filter</button>
         </form>
+    @endif
+
+    @if($workType === '' && $openPieceworkAssignments->isNotEmpty())
+        <section class="card piecework-active-assignment-actions" aria-label="Tugas produksi aktif">
+            <h2>Tugas yang sedang dikerjakan</h2>
+            @foreach($openPieceworkAssignments as $assignment)
+                @php($alreadyProduced = (int) $assignment->produced_quantity)
+                @php($completedQuantity = (int) $assignment->completed_quantity)
+                @php($cancelledQuantity = (int) $assignment->cancelled_quantity)
+                @php($remainingQuantity = max($assignment->target_quantity - $alreadyProduced - $completedQuantity - $cancelledQuantity, 0))
+                @php($assignmentContext = $assignment->employee->employee_type === 'Tukang'
+                    ? 'produksi'
+                    : ($assignment->employee->business_unit === \App\Models\User::UNIT_FACTORY ? 'finishing' : 'borongan'))
+                <details class="piecework-assignment-details">
+                    <summary class="piecework-assignment-summary">
+                        <strong>{{ $assignment->employee->full_name }}</strong>
+                        · {{ $assignment->employee->employee_type }}
+                        · {{ $assignment->product_name }}
+                        · {{ $alreadyProduced + $completedQuantity }}/{{ $assignment->target_quantity }}
+                    </summary>
+                    <div class="piecework-assignment-detail">
+                        <p>Nama: {{ $assignment->product_name }}</p>
+                        @if($assignment->orderItem?->order)
+                            <p>SPK #{{ $assignment->orderItem->order->order_id }}</p>
+                        @endif
+                        <p>Jumlah selesai: {{ $alreadyProduced + $completedQuantity }} / {{ $assignment->target_quantity }} target · {{ $remainingQuantity }} tersisa</p>
+                        <p>Harga: Rp {{ number_format((float) ($assignment->unit_price ?? 0), 0, ',', '.') }} / barang</p>
+                        <p>Deadline: {{ $assignment->target_deadline->format('M d Y') }}</p>
+                        @if($remainingQuantity > 0)
+                            <div class="piecework-assignment-buttons">
+                                <button type="button" class="btn" data-piecework-action="cancel" data-piecework-context="{{ $assignmentContext }}" data-piecework-url="{{ route('admin.piecework-assignments.cancel-quantity', $assignment) }}" data-piecework-product="{{ $assignment->product_name }}" data-piecework-remaining="{{ $remainingQuantity }}">Batalkan tugas</button>
+                                @if($assignment->employee->employee_type === 'Borongan'
+                                    || ($assignment->employee->business_unit === \App\Models\User::UNIT_FACTORY && $assignment->employee->employee_type === 'Tukang'))
+                                    <button type="button" class="btn" data-piecework-action="damage" data-piecework-context="produksi" data-piecework-url="{{ route('admin.piecework-assignments.damage', $assignment) }}" data-piecework-product="{{ $assignment->product_name }}" data-piecework-remaining="{{ $remainingQuantity }}">Rusak</button>
+                                @endif
+                                <button type="button" class="btn primary" data-piecework-action="complete" data-piecework-context="{{ $assignmentContext }}" data-piecework-url="{{ route('admin.piecework-assignments.complete', $assignment) }}" data-piecework-product="{{ $assignment->product_name }}" data-piecework-remaining="{{ $remainingQuantity }}">Selesaikan tugas</button>
+                            </div>
+                        @endif
+                    </div>
+                </details>
+            @endforeach
+        </section>
     @endif
 
     @if($workType === '')
@@ -70,7 +122,6 @@
                         <th>Absensi Sesi 1 (Pagi)</th>
                         <th>Absensi Sesi 2 (Siang)</th>
                     @endif
-                    <th>Tugas aktif / riwayat</th>
                 </tr>
             </thead>
             <tbody>
@@ -81,14 +132,165 @@
                     @php($canRecordBaliBoronganAttendance = $employee->canRecordBaliBoronganAttendance())
                     <tr id="employee-{{ $employee->id }}">
                         <td>
-                            {{ $employee->full_name }}
+                                <a href="{{ route('admin.employees.attendance-history', $employee) }}">
+                                    <strong>{{ $employee->full_name }}</strong>
+                                </a>
+                                @if($workType === 'Tukang'
+                                    && $employee->business_unit === \App\Models\User::UNIT_FACTORY
+                                    && auth()->user()->canAccessMenu('order_products'))
+                                    <div class="attendance-employee-action-stack">
+                                    @php($eligibleTukangItems = $pieceworkOrders
+                                        ->flatMap(fn ($pieceworkOrder) => $pieceworkOrder->items)
+                                        ->filter(fn ($orderItem) => $orderItem->factory_status !== 'Service'
+                                            || $orderItem->source !== 'Stock')
+                                        ->filter(fn ($orderItem) => (int) $orderItem->factory_production_qty_remaining > 0))
+                                    @if($eligibleTukangItems->isNotEmpty())
+                                        @php($firstTukangItem = $eligibleTukangItems->first())
+                                        @php($firstTukangDeadline = $firstTukangItem->order->factory_deadline ?? $firstTukangItem->order->deadline)
+                                        <details class="piecework-production-details">
+                                            <summary class="btn btn-secondary">+ Tugaskan Tukang</summary>
+                                            <form
+                                                action="{{ route('order-items.piecework-assignments.store', $firstTukangItem) }}"
+                                                method="POST"
+                                                class="piecework-assignment-edit-form"
+                                                data-factory-piecework-attendance-form
+                                            >
+                                                @csrf
+                                                <input type="hidden" name="employee_id" value="{{ $employee->id }}">
+                                                <input type="hidden" name="work_type" value="Tukang">
+                                                <label>
+                                                    <span>Produk SPK</span>
+                                                    <select name="order_item_id" required data-factory-piecework-product-select>
+                                                        @foreach($eligibleTukangItems as $orderItem)
+                                                            @php($orderDeadline = $orderItem->order->factory_deadline ?? $orderItem->order->deadline)
+                                                            @php($availableQuantity = (int) $orderItem->factory_production_qty_remaining)
+                                                            <option
+                                                                value="{{ $orderItem->id }}"
+                                                                data-url="{{ route('order-items.piecework-assignments.store', $orderItem) }}"
+                                                                data-available="{{ $availableQuantity }}"
+                                                                data-deadline="{{ $orderDeadline?->toDateString() ?? '' }}"
+                                                            >
+                                                                #{{ $orderItem->order->order_id }} · {{ $orderItem->product }} (sisa {{ $availableQuantity }})
+                                                            </option>
+                                                        @endforeach
+                                                    </select>
+                                                </label>
+                                                <label>
+                                                    <span>Jumlah</span>
+                                                    <input type="number" name="target_quantity" min="1" max="{{ (int) $firstTukangItem->factory_production_qty_remaining }}" value="{{ min(1, (int) $firstTukangItem->factory_production_qty_remaining) }}" required data-factory-piecework-quantity>
+                                                </label>
+                                                <label>
+                                                    <span>Tarif per unit (Rp)</span>
+                                                    <input type="text" name="unit_price" inputmode="decimal" data-money-input autocomplete="off" required>
+                                                </label>
+                                                <label>
+                                                    <span>Deadline</span>
+                                                    <input type="date" name="target_deadline" value="{{ $firstTukangDeadline !== null && $firstTukangDeadline->toDateString() >= $localNow->toDateString() ? $firstTukangDeadline->toDateString() : $localNow->toDateString() }}" min="{{ $localNow->toDateString() }}" required data-factory-piecework-deadline>
+                                                </label>
+                                                <p class="attendance-late" data-order-deadline-warning role="alert" hidden>
+                                                    Deadline tugas melewati deadline order. Tugas tetap dapat diberikan, tetapi akan ditandai terlambat.
+                                                </p>
+                                                <button type="submit" class="btn primary">Tugaskan Tukang</button>
+                                            </form>
+                                        </details>
+                                    @endif
+                                    </div>
+                                @endif
+                            @if($workType === 'Tukang'
+                                && $employee->business_unit === \App\Models\User::UNIT_FACTORY
+                                && $employee->pieceworkAssignments->isNotEmpty())
+                                <details class="piecework-assignment-list">
+                                    <summary aria-label="Lihat detail tugas produksi">
+                                        <x-layout.icon name="chevron-down" class="piecework-dropdown-icon" />
+                                        <span>List Produksi ({{ $employee->pieceworkAssignments->count() }})</span>
+                                    </summary>
+                                    @foreach($employee->pieceworkAssignments as $assignment)
+                                        @php($alreadyProduced = (int) $assignment->produced_quantity)
+                                        @php($completedQuantity = (int) $assignment->completed_quantity)
+                                        @php($cancelledQuantity = (int) $assignment->cancelled_quantity)
+                                        @php($remainingQuantity = max($assignment->target_quantity - $alreadyProduced - $completedQuantity - $cancelledQuantity, 0))
+                                        @php($remainingDays = (int) $localNow->copy()->startOfDay()->diff($assignment->target_deadline)->format('%r%a'))
+                                        <details class="piecework-assignment-details">
+                                            <summary class="piecework-assignment-summary">
+                                                <strong>{{ $assignment->product_name }}</strong>
+                                                · {{ $alreadyProduced + $completedQuantity }}/{{ $assignment->target_quantity }}
+                                                · Deadline {{ $assignment->target_deadline->format('M d Y') }}
+                                                @if($remainingDays >= 0)
+                                                    · Sisa {{ $remainingDays }} hari
+                                                @else
+                                                    · Terlambat · perlu tindak lanjut ({{ abs($remainingDays) }} hari)
+                                                @endif
+                                            </summary>
+                                            <div class="piecework-assignment-detail">
+                                                <p>Nama: {{ $assignment->product_name }}</p>
+                                                @if($assignment->orderItem?->order)
+                                                    <p>SPK #{{ $assignment->orderItem->order->order_id }}</p>
+                                                @endif
+                                                <p>Jumlah selesai: {{ $alreadyProduced + $completedQuantity }} / {{ $assignment->target_quantity }} target · {{ $remainingQuantity }} tersisa</p>
+                                                <p>Harga: Rp {{ number_format((float) ($assignment->unit_price ?? 0), 0, ',', '.') }} / barang</p>
+                                                <p>Deadline: {{ $assignment->target_deadline->format('M d Y') }}</p>
+                                                @if($remainingQuantity > 0)
+                                                    <div class="piecework-assignment-buttons">
+                                                        <button type="button" class="btn" data-piecework-action="cancel" data-piecework-context="produksi" data-piecework-url="{{ route('admin.piecework-assignments.cancel-quantity', $assignment) }}" data-piecework-product="{{ $assignment->product_name }}" data-piecework-remaining="{{ $remainingQuantity }}">Batalkan tugas</button>
+                                                        <button type="button" class="btn" data-piecework-action="damage" data-piecework-context="produksi" data-piecework-url="{{ route('admin.piecework-assignments.damage', $assignment) }}" data-piecework-product="{{ $assignment->product_name }}" data-piecework-remaining="{{ $remainingQuantity }}">Rusak</button>
+                                                        <button type="button" class="btn primary" data-piecework-action="complete" data-piecework-context="produksi" data-piecework-url="{{ route('admin.piecework-assignments.complete', $assignment) }}" data-piecework-product="{{ $assignment->product_name }}" data-piecework-remaining="{{ $remainingQuantity }}">Selesaikan tugas</button>
+                                                    </div>
+                                                @endif
+                                            </div>
+                                        </details>
+                                    @endforeach
+                                </details>
+                            @endif
                             @if($workType === 'Harian' && $employee->business_unit === \App\Models\User::UNIT_FACTORY)
                                 @php($todayFinishingAssignments = $employee->finishingAssignments)
+                                @php($availableFinishingItems = $finishingOrderItems->filter(fn ($item) => $item->finishing_quantity_available > 0 || $item->rework_quantity_available > 0))
+                                @if($availableFinishingItems->isNotEmpty())
+                                    <details class="piecework-production-details">
+                                        <summary class="btn btn-secondary">+ Tugaskan setel</summary>
+                                        <small>Waktu mulai otomatis saat tugas diberikan. Tugas ini tidak menambah upah harian.</small>
+                                        <form action="{{ route('admin.finishing-assignments.store') }}" method="POST" class="piecework-assignment-edit-form" data-finishing-assignment-form>
+                                            @csrf
+                                            <input type="hidden" name="employee_id" value="{{ $employee->id }}">
+                                            <label>
+                                                <span>Produk SPK</span>
+                                                <select name="order_item_id" required data-finishing-product-select>
+                                                    <option value="">Pilih produk</option>
+                                                    @foreach($availableFinishingItems as $finishingItem)
+                                                        @if($finishingItem->finishing_quantity_available > 0)
+                                                            <option
+                                                                value="{{ $finishingItem->id }}"
+                                                                data-is-rework="0"
+                                                                data-available="{{ $finishingItem->finishing_quantity_available }}"
+                                                            >
+                                                                #{{ $finishingItem->order->order_id }} · {{ $finishingItem->product }} · Finishing ({{ $finishingItem->finishing_quantity_available }} unit)
+                                                            </option>
+                                                        @endif
+                                                        @if($finishingItem->rework_quantity_available > 0)
+                                                            <option
+                                                                value="{{ $finishingItem->id }}"
+                                                                data-is-rework="1"
+                                                                data-available="{{ $finishingItem->rework_quantity_available }}"
+                                                            >
+                                                                #{{ $finishingItem->order->order_id }} · {{ $finishingItem->product }} · Rusak / Service ({{ $finishingItem->rework_quantity_available }} unit)
+                                                            </option>
+                                                        @endif
+                                                    @endforeach
+                                                </select>
+                                            </label>
+                                            <input type="hidden" name="is_rework" value="0" data-finishing-type>
+                                            <label>
+                                                <span>Jumlah</span>
+                                                <input type="number" name="target_quantity" min="1" required data-finishing-quantity>
+                                            </label>
+                                            <button type="submit" class="btn primary" data-finishing-submit>Mulai tugas</button>
+                                        </form>
+                                    </details>
+                                @endif
                                 @if($todayFinishingAssignments->isNotEmpty())
-                                    <details class="piecework-assignment-list" open>
-                                        <summary aria-label="Lihat detail tugas finishing Harian">
+                                    <details class="piecework-assignment-list">
+                                        <summary aria-label="Lihat detail tugas setel Harian">
                                             <x-layout.icon name="chevron-down" class="piecework-dropdown-icon" />
-                                            <span>Finishing ({{ $todayFinishingAssignments->count() }})</span>
+                                            <span>List Setel ({{ $todayFinishingAssignments->count() }})</span>
                                         </summary>
                                         @foreach($todayFinishingAssignments as $assignment)
                                             @php($finishingRemaining = $assignment->remaining_quantity)
@@ -101,14 +303,15 @@
                                                     </span>
                                                     · SPK #{{ $assignment->orderItem->order->order_id }}
                                                     · {{ $assignment->is_rework
-                                                        ? ($assignment->orderItem?->factory_status === 'Service' ? 'Service PF' : 'Finishing ulang')
-                                                        : 'Finishing' }}
+                                                        ? ($assignment->orderItem?->factory_status === 'Service' ? 'Service PF' : 'Setel ulang')
+                                                        : 'Setel' }}
                                                 </summary>
                                                 <div class="piecework-assignment-detail">
                                                     <p>
-                                                        Mulai {{ $assignment->started_at->copy()->setTimezone($localNow->getTimezone())->format('d/m/Y H:i') }}
+                                                        Mulai {{ $assignment->started_at->copy()->setTimezone($localNow->getTimezone())->format('M d Y H:i') }}
                                                         · Selesai {{ $assignment->completed_quantity }}/{{ $assignment->target_quantity }}
                                                         · Sisa {{ $finishingRemaining }}
+                                                        · Kualitas Bagus {{ $assignment->quality_good_quantity }} / Kurang {{ $assignment->quality_less_quantity }}
                                                     </p>
                                                     @if($assignment->completion_note)
                                                         <p>Catatan selesai: {{ $assignment->completion_note }}</p>
@@ -117,105 +320,111 @@
                                                         <p>Alasan batal: {{ $assignment->cancellation_note }}</p>
                                                     @endif
                                                     @if(! $isFinishingClosed && $finishingRemaining > 0)
-                                                        <button
-                                                            type="button"
-                                                            class="btn"
-                                                            data-piecework-action="cancel"
-                                                            data-piecework-context="finishing"
-                                                            data-piecework-url="{{ route('admin.finishing-assignments.cancel', $assignment) }}"
-                                                            data-piecework-product="{{ $assignment->orderItem->product }}"
-                                                            data-piecework-remaining="{{ $finishingRemaining }}"
-                                                        >
-                                                            Batalkan tugas
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            class="btn primary"
-                                                            data-piecework-action="complete"
-                                                            data-piecework-context="finishing"
-                                                            data-piecework-url="{{ route('admin.finishing-assignments.complete', $assignment) }}"
-                                                            data-piecework-product="{{ $assignment->orderItem->product }}"
-                                                            data-piecework-remaining="{{ $finishingRemaining }}"
-                                                        >
-                                                            Selesaikan tugas
-                                                        </button>
+                                                        <div class="piecework-assignment-buttons">
+                                                            <button type="button" class="btn" data-piecework-action="damage" data-piecework-context="setel" data-piecework-url="{{ route('admin.finishing-assignments.damage', $assignment) }}" data-piecework-product="{{ $assignment->orderItem->product }}" data-piecework-remaining="{{ $finishingRemaining }}">Rusak</button>
+                                                            <button type="button" class="btn" data-piecework-action="cancel" data-piecework-context="finishing" data-piecework-url="{{ route('admin.finishing-assignments.cancel', $assignment) }}" data-piecework-product="{{ $assignment->orderItem->product }}" data-piecework-remaining="{{ $finishingRemaining }}">Batalkan tugas</button>
+                                                            <button type="button" class="btn primary" data-piecework-action="complete" data-piecework-context="finishing" data-piecework-url="{{ route('admin.finishing-assignments.complete', $assignment) }}" data-piecework-product="{{ $assignment->orderItem->product }}" data-piecework-remaining="{{ $finishingRemaining }}">Selesaikan tugas</button>
+                                                        </div>
                                                     @endif
                                                 </div>
                                             </details>
                                         @endforeach
                                     </details>
                                 @endif
-                                @php($availableFinishingItems = $finishingOrderItems->filter(fn ($item) => $item->finishing_quantity_available > 0 || $item->rework_quantity_available > 0))
-                                @if($availableFinishingItems->isNotEmpty())
+                            @endif
+                            @if($workType === 'Borongan'
+                                && $employee->business_unit === \App\Models\User::UNIT_FACTORY
+                                && auth()->user()->canAccessMenu('order_products'))
+                                @php($eligibleBoronganItems = $pieceworkOrders
+                                    ->flatMap(fn ($pieceworkOrder) => $pieceworkOrder->items)
+                                    ->filter(fn ($orderItem) => $orderItem->borongan_finishing_quantity_available > $orderItem->pieceworkAssignments->sum(fn ($assignment) => max(
+                                        (int) $assignment->target_quantity
+                                            - (int) ($assignment->produced_quantity ?? 0)
+                                            - (int) $assignment->completed_quantity
+                                            - (int) $assignment->cancelled_quantity,
+                                        0,
+                                    ))))
+                                @if($eligibleBoronganItems->isNotEmpty())
+                                    @php($firstBoronganItem = $eligibleBoronganItems->first())
+                                    @php($firstBoronganDeadline = $firstBoronganItem->order->factory_deadline ?? $firstBoronganItem->order->deadline)
+                                    @php($firstBoronganReservedQuantity = $firstBoronganItem->pieceworkAssignments->sum(fn ($assignment) => max(
+                                        (int) $assignment->target_quantity
+                                            - (int) ($assignment->produced_quantity ?? 0)
+                                            - (int) $assignment->completed_quantity
+                                            - (int) $assignment->cancelled_quantity,
+                                        0,
+                                    )))
+                                    @php($firstBoronganAvailableQuantity = max(
+                                        (int) $firstBoronganItem->borongan_finishing_quantity_available - $firstBoronganReservedQuantity,
+                                        0,
+                                    ))
                                     <details class="piecework-production-details">
-                                        <summary class="btn btn-secondary">+ Tugaskan finishing</summary>
-                                        <small>Waktu mulai otomatis saat tugas diberikan. Tugas ini tidak menambah upah harian.</small>
-                                        <form action="{{ route('admin.finishing-assignments.store') }}" method="POST" class="piecework-assignment-edit-form" data-finishing-assignment-form>
+                                        <summary class="btn btn-secondary">+ Tugaskan Borongan</summary>
+                                        <small>Pilih produk finishing, jumlah, tarif, dan deadline sebelum mulai dikerjakan.</small>
+                                        <form
+                                            action="{{ route('order-items.piecework-assignments.store', $firstBoronganItem) }}"
+                                            method="POST"
+                                            class="piecework-assignment-edit-form"
+                                            data-factory-piecework-attendance-form
+                                        >
                                             @csrf
                                             <input type="hidden" name="employee_id" value="{{ $employee->id }}">
+                                            <input type="hidden" name="work_type" value="Borongan">
                                             <label>
                                                 <span>Produk SPK</span>
-                                                <select name="order_item_id" required data-finishing-product-select>
-                                                    <option value="">Pilih produk</option>
-                                                    @foreach($availableFinishingItems as $finishingItem)
+                                                <select name="order_item_id" required data-factory-piecework-product-select>
+                                                    @foreach($eligibleBoronganItems as $orderItem)
+                                                        @php($orderDeadline = $orderItem->order->factory_deadline ?? $orderItem->order->deadline)
+                                                        @php($reservedQuantity = $orderItem->pieceworkAssignments->sum(fn ($assignment) => max(
+                                                            (int) $assignment->target_quantity
+                                                                - (int) ($assignment->produced_quantity ?? 0)
+                                                                - (int) $assignment->completed_quantity
+                                                                - (int) $assignment->cancelled_quantity,
+                                                            0,
+                                                        )))
+                                                        @php($availableQuantity = max((int) $orderItem->borongan_finishing_quantity_available - $reservedQuantity, 0))
                                                         <option
-                                                            value="{{ $finishingItem->id }}"
-                                                            data-normal="{{ $finishingItem->finishing_quantity_available }}"
-                                                            data-rework="{{ $finishingItem->rework_quantity_available }}"
-                                                            data-service="{{ $finishingItem->factory_status === 'Service' ? '1' : '0' }}"
+                                                            value="{{ $orderItem->id }}"
+                                                            data-url="{{ route('order-items.piecework-assignments.store', $orderItem) }}"
+                                                            data-available="{{ $availableQuantity }}"
+                                                            data-deadline="{{ $orderDeadline?->toDateString() ?? '' }}"
                                                         >
-                                                            #{{ $finishingItem->order->order_id }} · {{ $finishingItem->product }}
-                                                            ({{ $finishingItem->factory_status === 'Service'
-                                                                ? 'Service '.$finishingItem->rework_quantity_available.' unit'
-                                                                : 'finishing '.$finishingItem->finishing_quantity_available.', rusak '.$finishingItem->rework_quantity_available }})
+                                                            #{{ $orderItem->order->order_id }} · {{ $orderItem->product }} (sisa {{ $availableQuantity }})
                                                         </option>
                                                     @endforeach
                                                 </select>
                                             </label>
                                             <label>
-                                                <span>Jenis tugas</span>
-                                                <select name="is_rework" required data-finishing-type>
-                                                    <option value="0">Finishing baru</option>
-                                                    <option value="1">Service / perbaikan produk rusak</option>
-                                                </select>
+                                                <span>Jumlah</span>
+                                                <input type="number" name="target_quantity" min="1" max="{{ $firstBoronganAvailableQuantity }}" value="1" required data-factory-piecework-quantity>
                                             </label>
                                             <label>
-                                                <span>Jumlah</span>
-                                                <input type="number" name="target_quantity" min="1" required data-finishing-quantity>
+                                                <span>Tarif per unit (Rp)</span>
+                                                <input type="text" name="unit_price" inputmode="decimal" data-money-input autocomplete="off" required>
                                             </label>
-                                            <button type="submit" class="btn primary" data-finishing-submit>Mulai tugas</button>
+                                            <label>
+                                                <span>Deadline</span>
+                                                <input
+                                                    type="date"
+                                                    name="target_deadline"
+                                                    value="{{ $firstBoronganDeadline !== null && $firstBoronganDeadline->toDateString() >= $localNow->toDateString() ? $firstBoronganDeadline->toDateString() : $localNow->toDateString() }}"
+                                                    min="{{ $localNow->toDateString() }}"
+                                                    required
+                                                    data-factory-piecework-deadline
+                                                >
+                                            </label>
+                                            <p class="attendance-late" data-order-deadline-warning role="alert" hidden>
+                                                Deadline tugas melewati deadline order. Tugas tetap dapat diberikan, tetapi akan ditandai terlambat.
+                                            </p>
+                                            <button type="submit" class="btn primary">Tugaskan Borongan</button>
                                         </form>
                                     </details>
                                 @endif
                             @endif
-                            @if($workType === 'Borongan' && $employee->business_unit === \App\Models\User::UNIT_FACTORY)
-                                @php($isOldProductionForm = (string) old('production_form_employee') === (string) $employee->id)
-                                @php($productionItems = collect($isOldProductionForm ? old('piecework_items', [[]]) : [[]])->filter(fn ($item) => is_array($item))->values()->all())
-                                @php($productionItems = $productionItems === [] ? [[]] : $productionItems)
-                                <details class="piecework-production-details" @if($isOldProductionForm) open @endif>
-                                    <summary class="btn btn-secondary">+ Tambah Borongan</summary>
-                                    <small>Terpisah dari absensi dan harus terkait produk SPK.</small>
-                                    <form
-                                        action="{{ route('admin.employees.piecework-production.store', $employee) }}"
-                                        method="POST"
-                                        class="piecework-attendance-form"
-                                    >
-                                        @csrf
-                                        <input type="hidden" name="production_form_employee" value="{{ $employee->id }}">
-                                        @include('admin.attendance.partials.piecework-items', [
-                                            'employee' => $employee,
-                                            'pieceworkOrders' => $pieceworkOrders,
-                                            'oldItems' => $productionItems,
-                                            'localNow' => $localNow,
-                                        ])
-                                        <button type="submit" class="btn primary">Catat hasil</button>
-                                    </form>
-                                </details>
-                            @endif
                             @if($workType === 'Borongan' && $employee->business_unit === \App\Models\User::UNIT_BALI)
                                 @php($isOldAssignmentForm = (string) old('assignment_form_employee') === (string) $employee->id)
                                 <details class="piecework-production-details" @if($isOldAssignmentForm) open @endif>
-                                    <summary class="btn btn-secondary">+ Tambah Borongan</summary>
+                                    <summary class="btn btn-secondary">+ Tugaskan Borongan</summary>
                                     <small>Tetapkan barang, jumlah, harga, dan deadline sebelum mulai dikerjakan.</small>
                                     <form
                                         action="{{ route('admin.employees.piecework-assignments.store', $employee) }}"
@@ -269,223 +478,65 @@
                                         <button type="submit" class="btn primary">Simpan Borongan</button>
                                     </form>
                                 </details>
-                                @php($isOldProductionForm = (string) old('production_form_employee') === (string) $employee->id)
-                                @php($productionItems = collect($isOldProductionForm ? old('piecework_items', [[]]) : [[]])->filter(fn ($item) => is_array($item))->values()->all())
-                                @php($productionItems = $productionItems === [] ? [[]] : $productionItems)
-                                <details class="piecework-production-details" @if($isOldProductionForm) open @endif>
-                                    <summary class="btn btn-secondary">Catat hasil langsung</summary>
-                                    <small>Untuk mencatat barang atau jasa yang sudah selesai tanpa penugasan.</small>
-                                    <form
-                                        action="{{ route('admin.employees.piecework-production.store', $employee) }}"
-                                        method="POST"
-                                        class="piecework-attendance-form"
-                                    >
-                                        @csrf
-                                        <input type="hidden" name="production_form_employee" value="{{ $employee->id }}">
-                                        @include('admin.attendance.partials.piecework-items', [
-                                            'employee' => $employee,
-                                            'pieceworkOrders' => collect(),
-                                            'oldItems' => $productionItems,
-                                            'localNow' => $localNow,
-                                        ])
-                                        <button type="submit" class="btn primary">Simpan hasil produksi</button>
-                                    </form>
-                                </details>
                             @endif
                             @if($workType === 'Borongan')
                                 @foreach($employee->pieceworkAssignments->filter(fn ($assignment) => $assignment->target_deadline->lt($localNow->toDateString())) as $overdueAssignment)
                                     <span class="attendance-late">
-                                        Perlu tindak lanjut: {{ $overdueAssignment->product_name }} (deadline {{ $overdueAssignment->target_deadline->format('d/m/Y') }})
+                                        Perlu tindak lanjut: {{ $overdueAssignment->product_name }} (deadline {{ $overdueAssignment->target_deadline->format('M d Y') }})
                                     </span>
                                 @endforeach
                             @endif
-                            @if($workType === 'Borongan')
-                                    @php($todayPieceworkItems = $employee->pieceworkItems)
-                                    @if($employee->pieceworkAssignments->isNotEmpty() || $todayPieceworkItems->isNotEmpty())
-                                        @php($pieceworkCount = $employee->pieceworkAssignments->count() + $todayPieceworkItems->count())
-                                        <details class="piecework-assignment-list" open>
-                                            <summary aria-label="Lihat detail produk dan tugas Borongan">
-                                                <x-layout.icon name="chevron-down" class="piecework-dropdown-icon" />
-                                                <span>List Borongan ({{ $pieceworkCount }})</span>
-                                            </summary>
-                                            @if($todayPieceworkItems->isNotEmpty())
-                                                <h4>Hasil Borongan Hari Ini</h4>
-                                                @foreach($todayPieceworkItems as $item)
-                                                    @php($itemRemainingDays = (int) $localNow->copy()->startOfDay()->diff($item->target_deadline)->format('%r%a'))
-                                                    <div class="piecework-assignment-summary">
-                                                        <strong>{{ $item->product_name }}</strong>
-                                                        · {{ $item->quantity }} barang
-                                                        · Rp {{ number_format((float) $item->line_total, 0, ',', '.') }}
-                                                        · deadline {{ $item->target_deadline->format('d/m/Y') }}
-                                                        @if($itemRemainingDays > 0)
-                                                            · Sisa {{ $itemRemainingDays }} hari
-                                                        @elseif($itemRemainingDays === 0)
-                                                            · Sisa 0 hari
-                                                        @else
-                                                            · Terlambat · perlu tindak lanjut ({{ abs($itemRemainingDays) }} hari)
-                                                        @endif
-                                                    </div>
-                                                @endforeach
-                                            @endif
-                                            @if($employee->pieceworkAssignments->isNotEmpty())
-                                                <h4>Tugas yang ditugaskan</h4>
-                                                @foreach($employee->pieceworkAssignments as $assignment)
-                                                    @php($alreadyProduced = (int) $assignment->produced_quantity)
-                                                    @php($completedQuantity = (int) $assignment->completed_quantity)
-                                                    @php($cancelledQuantity = (int) $assignment->cancelled_quantity)
-                                                    @php($remainingQuantity = max($assignment->target_quantity - $alreadyProduced - $completedQuantity - $cancelledQuantity, 0))
-                                                    @php($remainingDays = (int) $localNow->copy()->startOfDay()->diff($assignment->target_deadline)->format('%r%a'))
-                                                    @php($isAssignmentClosed = $assignment->completed_at !== null || $assignment->cancelled_at !== null)
-                                                    <details class="piecework-assignment-details">
-                                                        <summary class="piecework-assignment-summary">
-                                                            <strong>{{ $assignment->product_name }}</strong>
-                                                            <span class="piecework-assignment-status {{ $assignment->cancelled_at !== null ? 'is-cancelled' : ($assignment->completed_at !== null ? 'is-completed' : 'is-open') }}">
-                                                                {{ $assignment->cancelled_at !== null ? 'Dibatalkan' : ($assignment->completed_at !== null ? 'Selesai' : ($alreadyProduced + $completedQuantity > 0 ? 'Berjalan' : 'Baru')) }}
-                                                            </span>
-                                                            @if($assignment->orderItem?->order)
-                                                                · SPK #{{ $assignment->orderItem->order->order_id }}
-                                                            @endif
-                                                            · Deadline {{ $assignment->target_deadline->format('d/m/Y') }}
-                                                            @if($remainingDays > 0)
-                                                                · Sisa {{ $remainingDays }} hari
-                                                            @elseif($remainingDays === 0)
-                                                                · Sisa 0 hari
-                                                            @else
-                                                                · Terlambat · perlu tindak lanjut ({{ abs($remainingDays) }} hari)
-                                                            @endif
-                                                        </summary>
-                                                        <div class="piecework-assignment-detail">
-                                                            <p>
-                                                                Status:
-                                                                {{ $assignment->cancelled_at !== null ? 'Dibatalkan' : ($assignment->completed_at !== null ? 'Selesai' : ($alreadyProduced + $completedQuantity > 0 ? 'Berjalan' : 'Baru')) }}
-                                                                @if($assignment->completed_at !== null)
-                                                                    · {{ $assignment->completed_at->copy()->setTimezone($localNow->getTimezone())->format('d/m/Y H:i') }}
-                                                                @elseif($assignment->cancelled_at !== null)
-                                                                    · {{ $assignment->cancelled_at->copy()->setTimezone($localNow->getTimezone())->format('d/m/Y H:i') }}
-                                                                @endif
-                                                            </p>
-                                                            <p>
-                                                                Selesai {{ $alreadyProduced + $completedQuantity }} / {{ $assignment->target_quantity }}
-                                                                · produksi {{ $alreadyProduced }}
-                                                                · ditandai selesai {{ $completedQuantity }}
-                                                                · dibatalkan {{ $cancelledQuantity }}
-                                                                · sisa target {{ $remainingQuantity }}
-                                                                @if($assignment->unit_price !== null)
-                                                                    · Rp {{ number_format((float) $assignment->unit_price, 0, ',', '.') }} / barang
-                                                                    · Total target Rp {{ number_format($assignment->target_total, 0, ',', '.') }}
-                                                                @endif
-                                                            </p>
-                                                            @if($assignment->completion_note)
-                                                                <p>Catatan penyelesaian: {{ $assignment->completion_note }}</p>
-                                                            @endif
-                                                            @if($assignment->cancellation_note)
-                                                                <p>Alasan pembatalan: {{ $assignment->cancellation_note }}</p>
-                                                            @endif
-                                                            @if($assignment->orderItem?->order)
-                                                                <p>SPK #{{ $assignment->orderItem->order->order_id }}</p>
-                                                            @endif
-                                                            @if($isAssignmentClosed)
-                                                                <p>Tugas ini sudah ditutup dan tidak dapat diubah lagi.</p>
-                                                            @else
-                                                                <p>Jumlah target hanya dapat dikurangi sampai jumlah yang sudah selesai dan dibatalkan.</p>
-                                                            <form
-                                                                action="{{ route('admin.piecework-assignments.update', $assignment) }}"
-                                                                method="POST"
-                                                                class="piecework-assignment-edit-form"
-                                                            >
-                                                                @csrf
-                                                                @method('PATCH')
-                                                                @if($employee->business_unit === \App\Models\User::UNIT_BALI)
-                                                                    <label>
-                                                                        <span>Nama barang / tugas</span>
-                                                                        <input type="text" name="product_name" value="{{ $assignment->product_name }}" maxlength="255" required>
-                                                                    </label>
-                                                                @endif
-                                                                <label>
-                                                                    <span>Jumlah target</span>
-                                                                    <input
-                                                                        type="number"
-                                                                        name="target_quantity"
-                                                                        class="piecework-detail-quantity-input"
-                                                                        min="{{ max($alreadyProduced + $completedQuantity + $cancelledQuantity, 1) }}"
-                                                                        value="{{ $assignment->target_quantity }}"
-                                                                        required
-                                                                    >
-                                                                </label>
-                                                                <label>
-                                                                    <span>Harga per barang</span>
-                                                                    <input
-                                                                        type="text"
-                                                                        name="unit_price"
-                                                                        value="{{ $assignment->unit_price ?? '' }}"
-                                                                        inputmode="decimal"
-                                                                        data-money-input
-                                                                        autocomplete="off"
-                                                                        required
-                                                                    >
-                                                                </label>
-                                                                <label>
-                                                                    <span>Deadline</span>
-                                                                    <input
-                                                                        type="date"
-                                                                        name="target_deadline"
-                                                                        value="{{ $assignment->target_deadline->toDateString() }}"
-                                                                        required
-                                                                    >
-                                                                </label>
-                                                                <button type="submit" class="btn">Simpan perubahan</button>
-                                                            </form>
-                                                            @if($remainingQuantity > 0)
-                                                                <form
-                                                                    action="{{ route('admin.employees.piecework-production.store', $employee) }}"
-                                                                    method="POST"
-                                                                    class="piecework-assignment-progress-form"
-                                                                >
-                                                                    @csrf
-                                                                    @if($assignment->orderItem?->order)
-                                                                        <input type="hidden" name="piecework_items[0][order_id]" value="{{ $assignment->orderItem->order_id }}">
-                                                                        <input type="hidden" name="piecework_items[0][order_item_id]" value="{{ $assignment->order_item_id }}">
-                                                                    @endif
-                                                                    <input type="hidden" name="piecework_items[0][assignment_id]" value="{{ $assignment->id }}">
-                                                                    <input type="hidden" name="piecework_items[0][product_name]" value="{{ $assignment->product_name }}">
-                                                                    <input type="hidden" name="piecework_items[0][unit_price]" value="{{ $assignment->unit_price ?? 0 }}">
-                                                                    <input type="hidden" name="piecework_items[0][target_deadline]" value="{{ $assignment->target_deadline->toDateString() }}">
-                                                                    <label>
-                                                                        <span>Jumlah selesai</span>
-                                                                        <input class="piecework-detail-quantity-input" type="number" name="piecework_items[0][quantity]" min="1" max="{{ $remainingQuantity }}" value="1" required>
-                                                                    </label>
-                                                                    <button type="submit" class="btn primary">Catat jumlah selesai</button>
-                                                                </form>
-                                                                <button
-                                                                    type="button"
-                                                                    class="btn"
-                                                                    data-piecework-action="cancel"
-                                                                    data-piecework-url="{{ route('admin.piecework-assignments.cancel-quantity', $assignment) }}"
-                                                                    data-piecework-product="{{ $assignment->product_name }}"
-                                                                    data-piecework-remaining="{{ $remainingQuantity }}"
-                                                                >
-                                                                    Batalkan tugas
-                                                                </button>
-                                                            @endif
-                                                            @if($assignment->cancelled_at === null)
-                                                                <button
-                                                                    type="button"
-                                                                    class="btn primary"
-                                                                    data-piecework-action="complete"
-                                                                    data-piecework-url="{{ route('admin.piecework-assignments.complete', $assignment) }}"
-                                                                    data-piecework-product="{{ $assignment->product_name }}"
-                                                                    data-piecework-remaining="{{ $remainingQuantity }}"
-                                                                >
-                                                                    Selesaikan tugas
-                                                                </button>
-                                                            @endif
-                                                            @endif
+                            @if($workType === 'Borongan' && $employee->pieceworkAssignments->isNotEmpty())
+                                <section class="piecework-active-assignment-actions" aria-label="Tugas produksi aktif">
+                                    <details class="piecework-assignment-list">
+                                        <summary aria-label="Lihat detail tugas aktif">
+                                            <x-layout.icon name="chevron-down" class="piecework-dropdown-icon" />
+                                            <span>List {{ $employee->business_unit === \App\Models\User::UNIT_BALI ? 'Borongan' : 'Finishing' }} ({{ $employee->pieceworkAssignments->count() }})</span>
+                                        </summary>
+                                        @foreach($employee->pieceworkAssignments as $assignment)
+                                            @php($alreadyProduced = (int) $assignment->produced_quantity)
+                                            @php($completedQuantity = (int) $assignment->completed_quantity)
+                                            @php($cancelledQuantity = (int) $assignment->cancelled_quantity)
+                                            @php($remainingQuantity = max($assignment->target_quantity - $alreadyProduced - $completedQuantity - $cancelledQuantity, 0))
+                                            @php($assignmentContext = $assignment->employee->employee_type === 'Tukang'
+                                                ? 'produksi'
+                                                : ($assignment->employee->business_unit === \App\Models\User::UNIT_FACTORY ? 'finishing' : 'borongan'))
+                                            @php($remainingDays = (int) $localNow->copy()->startOfDay()->diff($assignment->target_deadline)->format('%r%a'))
+                                            <details class="piecework-assignment-details">
+                                                <summary class="piecework-assignment-summary">
+                                                    <strong>{{ $assignment->product_name }}</strong>
+                                                    <span class="piecework-assignment-status is-open">
+                                                        {{ $alreadyProduced + $completedQuantity > 0 ? 'Berjalan' : 'Baru' }}
+                                                    </span>
+                                                    · {{ $alreadyProduced + $completedQuantity }}/{{ $assignment->target_quantity }}
+                                                    · Deadline {{ $assignment->target_deadline->format('M d Y') }}
+                                                    @if($remainingDays > 0)
+                                                        · Sisa {{ $remainingDays }} hari
+                                                    @elseif($remainingDays === 0)
+                                                        · Sisa 0 hari
+                                                    @else
+                                                        · Terlambat · perlu tindak lanjut ({{ abs($remainingDays) }} hari)
+                                                    @endif
+                                                </summary>
+                                                <div class="piecework-assignment-detail">
+                                                    <p>Nama: {{ $assignment->product_name }}</p>
+                                                    @if($assignment->orderItem?->order)
+                                                        <p>SPK #{{ $assignment->orderItem->order->order_id }}</p>
+                                                    @endif
+                                                    <p>Jumlah selesai: {{ $alreadyProduced + $completedQuantity }} / {{ $assignment->target_quantity }} target · {{ $remainingQuantity }} tersisa</p>
+                                                    <p>Harga: Rp {{ number_format((float) ($assignment->unit_price ?? 0), 0, ',', '.') }} / barang</p>
+                                                    <p>Deadline: {{ $assignment->target_deadline->format('M d Y') }}</p>
+                                                    @if($remainingQuantity > 0)
+                                                        <div class="piecework-assignment-buttons">
+                                                            <button type="button" class="btn" data-piecework-action="cancel" data-piecework-context="{{ $assignmentContext }}" data-piecework-url="{{ route('admin.piecework-assignments.cancel-quantity', $assignment) }}" data-piecework-product="{{ $assignment->product_name }}" data-piecework-remaining="{{ $remainingQuantity }}">Batalkan tugas</button>
+                                                            <button type="button" class="btn primary" data-piecework-action="complete" data-piecework-context="{{ $assignmentContext }}" data-piecework-url="{{ route('admin.piecework-assignments.complete', $assignment) }}" data-piecework-product="{{ $assignment->product_name }}" data-piecework-remaining="{{ $remainingQuantity }}">Selesaikan tugas</button>
                                                         </div>
-                                                    </details>
-                                                @endforeach
-                                            @endif
-                                        </details>
-                                    @endif
+                                                    @endif
+                                                </div>
+                                            </details>
+                                        @endforeach
+                                    </details>
+                                </section>
                             @endif
                         </td>
                         @if($canSelectUnit)
@@ -599,23 +650,10 @@
                                 @endif
                             </td>
                         @endif
-                        <td>
-                            @if($employee->pieceworkAssignments->isNotEmpty())
-                                <a
-                                    class="btn btn-secondary"
-                                    href="{{ route('admin.attendance.index', ['work_type' => 'Borongan', 'employee_id' => $employee->id]) }}#employee-{{ $employee->id }}"
-                                >
-                                    Tugas Aktif
-                                </a>
-                            @endif
-                            <a class="icon-button" href="{{ route('admin.employees.attendance-history', $employee) }}" aria-label="Lihat riwayat {{ $employee->full_name }}" title="Lihat riwayat absen">
-                                <x-layout.icon name="eye" />
-                            </a>
-                        </td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="{{ $canSelectUnit ? ($workType === 'Harian' ? 6 : 5) : ($workType === 'Harian' ? 5 : 4) }}">
+                        <td colspan="{{ $canSelectUnit ? ($workType === 'Harian' ? 5 : 4) : ($workType === 'Harian' ? 4 : 3) }}">
                             Belum ada karyawan aktif pada jenis kerja ini.
                         </td>
                     </tr>
@@ -626,8 +664,14 @@
 
     @if($workType === 'Harian')
         <p class="muted">Absensi sesi pertama dibuka pukul {{ str_replace(':', '.', $attendanceSchedule->employeeWindow('morning')['start']) }} dan ditutup pukul {{ str_replace(':', '.', $attendanceSchedule->employeeWindow('morning')['end']) }} {{ $timezoneLabel }}; sesi kedua dibuka pukul {{ str_replace(':', '.', $attendanceSchedule->employeeWindow('afternoon')['start']) }} dan ditutup pukul {{ str_replace(':', '.', $attendanceSchedule->employeeWindow('afternoon')['end']) }} {{ $timezoneLabel }}. Lembur dapat dicatat kapan saja, tanpa bergantung pada status kehadiran.</p>
+    @elseif($workType === 'Borongan')
+        @if($canRecordTukang)
+            <p class="muted">PF Borongan menerima penugasan finishing untuk produk yang sudah diproduksi; hasilnya dicatat saat tugas diselesaikan.</p>
+        @else
+            <p class="muted">PB Borongan ditugaskan sebelum mulai dikerjakan; penyelesaian tugas mencatat jumlah hasil dan pembayaran.</p>
+        @endif
     @else
-        <p class="muted">Absensi Borongan tersedia untuk Pilar Factory dan karyawan Pilar Bali yang jenis utamanya dan satu-satunya Borongan. Karyawan Bali dual-type tetap dicatat melalui tugas Borongan tanpa tombol absensi.</p>
+        <p class="muted">Tukang mencatat absensi produksi. Jumlah produk yang selesai dibuat dicatat melalui tugas produksi SPK pada baris karyawan.</p>
     @endif
     {{ $employees->links() }}
     @endif
@@ -665,13 +709,60 @@
             window.setTimeout(updateAttendanceAvailability, Math.max(0, cutoff - Date.now()));
         });
 
+        document.querySelectorAll('[data-factory-piecework-attendance-form]').forEach((form) => {
+            const product = form.querySelector('[data-factory-piecework-product-select]');
+            const quantity = form.querySelector('[data-factory-piecework-quantity]');
+            const deadline = form.querySelector('[data-factory-piecework-deadline]');
+            const deadlineWarning = form.querySelector('[data-order-deadline-warning]');
+            if (!(product instanceof HTMLSelectElement)
+                || !(quantity instanceof HTMLInputElement)
+                || !(deadline instanceof HTMLInputElement)
+                || !(deadlineWarning instanceof HTMLElement)) {
+                return;
+            }
+
+            const updateDeadlineWarning = () => {
+                const orderDeadline = product.selectedOptions[0]?.dataset.deadline ?? '';
+                deadlineWarning.hidden = orderDeadline === '' || deadline.value <= orderDeadline;
+            };
+
+            const updateTukangForm = () => {
+                const selectedOption = product.selectedOptions[0];
+                const available = Number.parseInt(selectedOption?.dataset.available ?? '0', 10) || 0;
+                const deadlineValue = selectedOption?.dataset.deadline ?? '';
+                form.action = selectedOption?.dataset.url ?? '';
+                quantity.max = String(available);
+                quantity.value = String(Math.min(Number.parseInt(quantity.value, 10) || 1, available));
+                if (deadlineValue !== '') {
+                    deadline.value = deadlineValue >= deadline.min ? deadlineValue : deadline.min;
+                } else {
+                    deadline.value = deadline.min;
+                }
+                updateDeadlineWarning();
+            };
+
+            const enforceQuantityLimit = () => {
+                const available = Number.parseInt(quantity.max, 10) || 0;
+                const entered = Number.parseInt(quantity.value, 10) || 0;
+                if (available > 0 && entered > available) {
+                    quantity.value = String(available);
+                }
+            };
+
+            product.addEventListener('change', updateTukangForm);
+            quantity.addEventListener('input', enforceQuantityLimit);
+            deadline.addEventListener('input', updateDeadlineWarning);
+            deadline.addEventListener('change', updateDeadlineWarning);
+            updateTukangForm();
+        });
+
         document.querySelectorAll('[data-finishing-assignment-form]').forEach((form) => {
             const product = form.querySelector('[data-finishing-product-select]');
             const type = form.querySelector('[data-finishing-type]');
             const quantity = form.querySelector('[data-finishing-quantity]');
             const submit = form.querySelector('[data-finishing-submit]');
             if (!(product instanceof HTMLSelectElement)
-                || !(type instanceof HTMLSelectElement)
+                || !(type instanceof HTMLInputElement)
                 || !(quantity instanceof HTMLInputElement)
                 || !(submit instanceof HTMLButtonElement)) {
                 return;
@@ -679,27 +770,26 @@
 
             const updateFinishingQuantityLimit = () => {
                 const selectedOption = product.selectedOptions[0];
-                const normalQuantity = Number.parseInt(selectedOption?.dataset.normal ?? '0', 10) || 0;
-                const reworkQuantity = Number.parseInt(selectedOption?.dataset.rework ?? '0', 10) || 0;
-                const isService = selectedOption?.dataset.service === '1';
-                type.options[0].disabled = isService;
-                if (isService) {
-                    type.value = '1';
-                }
-                if (type.value === '0' && normalQuantity === 0 && reworkQuantity > 0) {
-                    type.value = '1';
-                }
-
-                const available = type.value === '1' ? reworkQuantity : normalQuantity;
+                const available = Number.parseInt(selectedOption?.dataset.available ?? '0', 10) || 0;
+                type.value = selectedOption?.dataset.isRework ?? '0';
                 quantity.max = String(available);
                 quantity.disabled = available === 0;
                 submit.disabled = available === 0;
-                if (Number.parseInt(quantity.value, 10) > available) {
+                if (available > 0 && Number.parseInt(quantity.value, 10) > available) {
+                    quantity.value = String(available);
+                }
+            };
+
+            const enforceQuantityLimit = () => {
+                const available = Number.parseInt(quantity.max, 10) || 0;
+                const entered = Number.parseInt(quantity.value, 10) || 0;
+                if (available > 0 && entered > available) {
                     quantity.value = String(available);
                 }
             };
 
             product.addEventListener('change', updateFinishingQuantityLimit);
+            quantity.addEventListener('input', enforceQuantityLimit);
             type.addEventListener('change', updateFinishingQuantityLimit);
             updateFinishingQuantityLimit();
         });

@@ -1,13 +1,13 @@
 @extends('layouts.admin')
 
-@section('title', 'Peforma Karyawan')
+@section('title', 'Performa')
 
 @section('content')
     <div class="page-heading">
         <div>
             <p class="page-eyebrow">Operasional</p>
-            <h1>Peforma Karyawan</h1>
-            <p>Ringkasan performa bulan terpilih. Performa tahunan dan porsi Alpa/Izin tersedia di detail tiap karyawan.</p>
+            <h1>Performa</h1>
+            <p>Laporan performa unit usaha terpisah dari performa karyawan. Pilih unit aktif untuk melihat laporan PB atau PF.</p>
         </div>
         <div class="order-list-header-actions">
             @if(auth()->user()->canAccessMenu('attendance'))
@@ -52,12 +52,150 @@
         <p class="message" role="status">{{ session('success') }}</p>
     @endif
 
+    @if($unitFilter !== \App\Models\User::UNIT_BALI)
+    @if($unitFilter === '' || $unitFilter === \App\Models\User::UNIT_FACTORY)
+        <section class="card performance-capacity-setting">
+        <h2>Kapasitas Produksi Subcon</h2>
+        <p class="muted">Batas bulanan Subcon dihitung dari jumlah karyawan × kapasitas per karyawan. Contoh: 10 karyawan × Rp7,000,000 = Rp70,000,000.</p>
+        <form action="{{ route('admin.performance.capacity.update') }}" method="POST" class="search-form performance-capacity-form">
+            @csrf
+            @method('PUT')
+            <label for="monthly-capacity-per-employee">
+                <span>Kapasitas per karyawan per bulan (Rp)</span>
+                <input
+                    id="monthly-capacity-per-employee"
+                    type="text"
+                    name="monthly_capacity_per_employee"
+                    inputmode="numeric"
+                    data-money-input
+                    data-money-integer
+                    autocomplete="off"
+                    value="{{ old('monthly_capacity_per_employee', number_format((int) $factoryPerformanceSetting->monthly_capacity_per_employee, 0, '.', ',')) }}"
+                    required
+                >
+            </label>
+            <button type="submit" class="btn primary">Simpan kapasitas</button>
+        </form>
+        </section>
+    @endif
+    @endif
+
+    <section class="performance-unit-reports" aria-label="Performa Unit Usaha">
+        <div class="section-heading">
+            <div>
+                <h2>Performa Unit Usaha</h2>
+                <p class="muted">Laporan jumlah barang dikirim PF dan unit yang benar-benar dikirim ke tamu oleh PB.</p>
+            </div>
+        </div>
+    @if($unitFilter === '' || $unitFilter === \App\Models\User::UNIT_FACTORY)
+        <section class="card" aria-label="Performa pengiriman Pilar Factory">
+            <div class="section-heading">
+                <div>
+                    <h3>Pengiriman PF ke PB</h3>
+                    <p class="muted">Jumlah unit yang benar-benar dikirim pada {{ $monthStart->translatedFormat('F Y') }} dan tahun {{ $monthStart->format('Y') }}.</p>
+                </div>
+            </div>
+            <div class="performance-summary-grid">
+                <article class="performance-summary-card">
+                    <span>Total unit terkirim PF bulan ini</span>
+                    <strong>{{ number_format($factoryShipmentTotal, 0, ',', '.') }} unit</strong>
+                    <small>{{ $monthStart->translatedFormat('F Y') }}</small>
+                </article>
+                @forelse($factoryShipmentMonth as $shipment)
+                    <article class="performance-summary-card">
+                        <span>{{ $shipment->category_name }}</span>
+                        <strong>{{ number_format((int) $shipment->total_quantity, 0, ',', '.') }} unit</strong>
+                        <small>Bulan {{ $monthStart->translatedFormat('F') }}</small>
+                    </article>
+                @empty
+                    <p class="muted">Belum ada pengiriman PF pada periode ini.</p>
+                @endforelse
+            </div>
+            <div class="table-wrapper">
+                <table>
+                    <thead><tr><th>Tanggal</th><th>Kategori</th><th>Jumlah dikirim</th></tr></thead>
+                    <tbody>
+                        @forelse($factoryShipmentDaily as $shipment)
+                            <tr>
+                                <td>{{ \Illuminate\Support\Carbon::parse($shipment->shipment_date)->translatedFormat('d M Y') }}</td>
+                                <td>{{ $shipment->category_name }}</td>
+                                <td>{{ number_format((int) $shipment->total_quantity, 0, ',', '.') }} unit</td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="3">Belum ada rincian pengiriman harian.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+            <h3>Akumulasi tahunan</h3>
+            <ul>
+                @forelse($factoryShipmentYear as $shipment)
+                    <li><strong>{{ $shipment->category_name }}:</strong> {{ number_format((int) $shipment->total_quantity, 0, ',', '.') }} unit</li>
+                @empty
+                    <li class="muted">Belum ada pengiriman pada tahun ini.</li>
+                @endforelse
+            </ul>
+        </section>
+    @endif
+
+    @if($unitFilter === '' || $unitFilter === \App\Models\User::UNIT_BALI)
+        <section class="card" aria-label="Performa penjualan Pilar Bali">
+            <div class="section-heading">
+                <div>
+                    <h3>Penjualan PB ke Tamu</h3>
+                    <p class="muted">Jumlah unit yang benar-benar dikirim ke tamu pada {{ $monthStart->translatedFormat('F Y') }} dan tahun {{ $monthStart->format('Y') }}.</p>
+                </div>
+            </div>
+            <div class="performance-summary-grid">
+                <article class="performance-summary-card">
+                    <span>Total unit terjual PB bulan ini</span>
+                    <strong>{{ number_format($baliSalesTotal, 0, ',', '.') }} unit</strong>
+                    <small>{{ $monthStart->translatedFormat('F Y') }}</small>
+                </article>
+                @forelse($baliSalesMonth as $sale)
+                    <article class="performance-summary-card">
+                        <span>{{ $sale->category_name }}</span>
+                        <strong>{{ number_format((int) $sale->total_quantity, 0, ',', '.') }} unit</strong>
+                        <small>Bulan {{ $monthStart->translatedFormat('F') }}</small>
+                    </article>
+                @empty
+                    <p class="muted">Belum ada penjualan PB pada periode ini.</p>
+                @endforelse
+            </div>
+            <div class="table-wrapper">
+                <table>
+                    <thead><tr><th>Tanggal</th><th>Kategori</th><th>Jumlah terjual</th></tr></thead>
+                    <tbody>
+                        @forelse($baliSalesDaily as $sale)
+                            <tr>
+                                <td>{{ \Illuminate\Support\Carbon::parse($sale->sales_date)->translatedFormat('d M Y') }}</td>
+                                <td>{{ $sale->category_name }}</td>
+                                <td>{{ number_format((int) $sale->total_quantity, 0, ',', '.') }} unit</td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="3">Belum ada rincian penjualan harian.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+            <h3>Akumulasi tahunan</h3>
+            <ul>
+                @forelse($baliSalesYear as $sale)
+                    <li><strong>{{ $sale->category_name }}:</strong> {{ number_format((int) $sale->total_quantity, 0, ',', '.') }} unit</li>
+                @empty
+                    <li class="muted">Belum ada penjualan pada tahun ini.</li>
+                @endforelse
+            </ul>
+        </section>
+    @endif
+    </section>
+
     @if(auth()->user()->isOwner())
-        <section class="performance-summary-grid" aria-label="Ringkasan omset Pilar Bali dan Pilar Factory">
+        <section class="performance-summary-grid performance-owner-summary" aria-label="Ringkasan omset Pilar Bali dan Pilar Factory">
             <article class="performance-summary-card">
                 <span>Omset pelanggan PB</span>
                 <strong>Rp {{ number_format($ownerRevenueSummary['bali_customer_revenue'], 0, ',', '.') }}</strong>
-                <small>{{ $monthStart->format('m/Y') }}</small>
+                <small>{{ $monthStart->format('M Y') }}</small>
             </article>
             <article class="performance-summary-card">
                 <span>Omset PF ke PB</span>
@@ -74,7 +212,7 @@
         <section class="performance-admin-section">
             <div class="section-heading">
                 <div>
-                    <h2>Ringkasan Aktivitas Admin · {{ $monthStart->format('m/Y') }}</h2>
+                    <h2>Ringkasan Aktivitas Admin · {{ $monthStart->format('M Y') }}</h2>
                     <p class="muted">Pilih profil admin untuk melihat bukti foto dan kehadiran per hari.</p>
                 </div>
             </div>
@@ -119,7 +257,7 @@
                             @forelse($adminActivity['dailyActivities'] as $activity)
                                 @php($dayCredit = $activity['attendance_credit'])
                                 <tr>
-                                    <td>{{ \Illuminate\Support\Carbon::parse($activity['attendance_date'])->format('d/m/Y') }}</td>
+                                    <td>{{ \Illuminate\Support\Carbon::parse($activity['attendance_date'])->format('M d Y') }}</td>
                                     @foreach(['morning' => ['Pagi', 'morning_photo_one_path', 'morning_photo_two_path'], 'afternoon' => ['Siang', 'afternoon_photo_one_path', 'afternoon_photo_two_path']] as $session => [$label, $photoOneKey, $photoTwoKey])
                                         @php($sessionComplete = $activity[$session === 'morning' ? 'morning_complete' : 'afternoon_complete'])
                                         <td>
@@ -150,10 +288,10 @@
         @endif
     @endif
 
-    <section class="performance-dashboard">
+    <section class="performance-dashboard" aria-label="Performa Karyawan">
         <div class="section-heading">
             <div>
-                <h2>Dashboard Performa Karyawan</h2>
+                <h2>Performa Karyawan</h2>
                 <p class="muted">
                     Rata-rata untuk {{ $employeeTypeFilter !== '' ? $employeeTypeFilter : 'semua jenis karyawan' }}
                     · {{ $businessUnits[$unitFilter] ?? 'Semua unit' }}
@@ -186,8 +324,6 @@
                 </article>
             @endif
         </div>
-    </section>
-
     <div class="table-wrapper">
         <table class="performance-table">
             <thead>
@@ -209,7 +345,7 @@
                     @php($pieceworkSummary = $summaries[$employee->id]['piecework'])
                     @php($monthPieceworkPerformance = $summaries[$employee->id]['piecework_performance']['month'])
                     @php($yearPieceworkPerformance = $summaries[$employee->id]['piecework_performance']['year'])
-                    @php($isFactoryPiecework = $employee->business_unit === \App\Models\User::UNIT_FACTORY && $employee->employee_type === 'Borongan')
+                    @php($isFactoryPiecework = $employee->business_unit === \App\Models\User::UNIT_FACTORY && in_array($employee->employee_type, ['Tukang', 'Borongan'], true))
                     @php($isBaliPiecework = $employee->business_unit === \App\Models\User::UNIT_BALI && $employeeTypeFilter === 'Borongan')
                     @php($canRecordBaliBoronganAttendance = $employee->canRecordBaliBoronganAttendance())
                     @php($pieceworkPercentage = $pieceworkSummary['target_quantity'] > 0 ? min($pieceworkSummary['produced_quantity'], $pieceworkSummary['target_quantity']) / $pieceworkSummary['target_quantity'] * 100 : 0)
@@ -220,7 +356,7 @@
                         </td>
                         <td>
                             @if($isFactoryPiecework)
-                                <strong>Hasil borongan: Rp {{ number_format($monthSummary['piecework_wage'], 0, ',', '.') }}</strong>
+                                <strong>Hasil borongan: Rp {{ number_format($monthSummary['piecework_wage'], 0, '.', ',') }}</strong>
                                 <small>{{ number_format($monthSummary['attendance_percentage'], 1, ',', '.') }}% hadir · {{ $monthSummary['present'] }} sesi</small>
                                 <small>{{ number_format($pieceworkPercentage, 1, ',', '.') }}% target jumlah · {{ $pieceworkSummary['produced_quantity'] }} / {{ $pieceworkSummary['target_quantity'] }} unit</small>
                             @elseif($isBaliPiecework)
@@ -260,7 +396,7 @@
                                     <section class="performance-employee-detail-section">
                                         <h4>Performa Tahun {{ \Illuminate\Support\Carbon::createFromFormat('Y-m-d', $month.'-01')->year }}</h4>
                                         @if($isFactoryPiecework)
-                                            <strong>Hasil borongan: Rp {{ number_format($yearSummary['piecework_wage'], 0, ',', '.') }}</strong>
+                                            <strong>Hasil borongan: Rp {{ number_format($yearSummary['piecework_wage'], 0, '.', ',') }}</strong>
                                             <small>{{ number_format($yearSummary['attendance_percentage'], 1, ',', '.') }}% hadir · {{ $yearSummary['present'] }} sesi</small>
                                         @elseif($isBaliPiecework)
                                             <strong>{{ number_format($yearPieceworkPerformance['completion_percentage'], 1, ',', '.') }}% produk selesai</strong>
@@ -319,4 +455,5 @@
     </p>
 
     {{ $employees->links() }}
+    </section>
 @endsection

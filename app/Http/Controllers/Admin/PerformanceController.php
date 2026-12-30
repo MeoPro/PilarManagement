@@ -6,10 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Models\AdminAttendance;
 use App\Models\Employee;
 use App\Models\EmployeeAttendance;
+use App\Models\FactoryPerformanceSetting;
 use App\Models\KanbanTaskStatusChange;
 use App\Models\PieceworkAssignment;
 use App\Models\PieceworkItem;
 use App\Models\User;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -18,12 +20,34 @@ use Illuminate\View\View;
 
 class PerformanceController extends Controller
 {
+    public function updateFactoryCapacity(Request $request): RedirectResponse
+    {
+        abort_unless($request->user()->canAccessMenu('performance'), 403);
+
+        $capacity = $request->input('monthly_capacity_per_employee');
+        if (is_string($capacity)) {
+            $request->merge([
+                'monthly_capacity_per_employee' => str_replace(',', '', trim($capacity)),
+            ]);
+        }
+
+        $validated = $request->validate([
+            'monthly_capacity_per_employee' => ['required', 'integer', 'min:0', 'max:999999999999'],
+        ]);
+
+        FactoryPerformanceSetting::current()->update($validated);
+
+        return redirect()
+            ->route('admin.performance.index')
+            ->with('success', 'Kapasitas produksi per karyawan berhasil diperbarui.');
+    }
+
     public function index(Request $request): View
     {
         $validated = $request->validate([
             'month' => ['nullable', 'date_format:Y-m'],
             'business_unit' => ['nullable', 'in:bali,factory'],
-            'employee_type' => ['nullable', 'in:Harian,Borongan'],
+            'employee_type' => ['nullable', 'in:Harian,Tukang,Borongan'],
             'admin_id' => ['nullable', 'integer'],
         ]);
         $user = $request->user();
@@ -106,14 +130,23 @@ class PerformanceController extends Controller
         $pieceworkByEmployee = PieceworkAssignment::query()
             ->whereIn('employee_id', $employeeIds)
             ->withSum('pieceworkItems as produced_quantity', 'quantity')
-            ->get(['employee_id', 'target_quantity', 'cancelled_quantity'])
+            ->get(['employee_id', 'target_quantity', 'cancelled_quantity', 'cancelled_quantity_with_issue'])
             ->groupBy('employee_id');
         $pieceworkAssignmentsByEmployee = PieceworkAssignment::query()
             ->whereIn('employee_id', $employeeIds)
             ->where('created_at', '>=', $yearStartTimestamp)
             ->where('created_at', '<', $yearEndTimestamp)
             ->withSum('pieceworkItems as produced_quantity', 'quantity')
-            ->get(['employee_id', 'target_quantity', 'cancelled_quantity', 'target_deadline', 'completed_at', 'cancelled_at', 'created_at'])
+            ->get([
+                'employee_id',
+                'target_quantity',
+                'cancelled_quantity',
+                'cancelled_quantity_with_issue',
+                'target_deadline',
+                'completed_at',
+                'cancelled_at',
+                'created_at',
+            ])
             ->groupBy('employee_id');
         $standalonePieceworkByEmployee = PieceworkItem::query()
             ->whereIn('employee_id', $employeeIds)
@@ -171,7 +204,12 @@ class PerformanceController extends Controller
                     'target_quantity' => (int) $pieceworkByEmployee
                         ->get($employee->id, collect())
                         ->sum(fn (PieceworkAssignment $assignment): int => max(
-                            $assignment->target_quantity - $assignment->cancelled_quantity,
+                            $assignment->target_quantity
+                                - max(
+                                    $assignment->cancelled_quantity
+                                        - $assignment->cancelled_quantity_with_issue,
+                                    0,
+                                ),
                             0,
                         )),
                     'produced_quantity' => (int) $pieceworkByEmployee->get($employee->id, collect())->sum('produced_quantity'),
@@ -245,11 +283,96 @@ class PerformanceController extends Controller
             ];
         }
 
+        $factoryQuantitySql = 'CASE WHEN COALESCE(order_items.factory_shipped_quantity, 0) > 0 '
+            .'THEN order_items.factory_shipped_quantity '
+            ."WHEN order_items.source = 'Stock' THEN COALESCE(order_items.stock_factory_quantity, 0) "
+            .'ELSE COALESCE(order_items.qty, 0) END';
+
+        $factoryShipmentMonth = DB::table('order_items')
+            ->leftJoin('categories', 'categories.id', '=', 'order_items.category_id')
+            ->whereNotNull('order_items.factory_handover_at')
+            ->whereDate('order_items.factory_handover_at', '>=', $monthStart->toDateString())
+            ->whereDate('order_items.factory_handover_at', '<=', $monthEnd->toDateString())
+            ->selectRaw("COALESCE(categories.name, 'Tanpa kategori') as category_name")
+            ->selectRaw('SUM('.$factoryQuantitySql.') as total_quantity')
+            ->groupBy('category_name')
+            ->orderByDesc('total_quantity')
+            ->get();
+
+        $factoryShipmentYear = DB::table('order_items')
+            ->leftJoin('categories', 'categories.id', '=', 'order_items.category_id')
+            ->whereNotNull('order_items.factory_handover_at')
+            ->whereDate('order_items.factory_handover_at', '>=', $yearStart->toDateString())
+            ->whereDate('order_items.factory_handover_at', '<=', $yearEnd->toDateString())
+            ->selectRaw("COALESCE(categories.name, 'Tanpa kategori') as category_name")
+            ->selectRaw('SUM('.$factoryQuantitySql.') as total_quantity')
+            ->groupBy('category_name')
+            ->orderByDesc('total_quantity')
+            ->get();
+
+        $factoryShipmentDaily = DB::table('order_items')
+            ->leftJoin('categories', 'categories.id', '=', 'order_items.category_id')
+            ->whereNotNull('order_items.factory_handover_at')
+            ->whereDate('order_items.factory_handover_at', '>=', $monthStart->toDateString())
+            ->whereDate('order_items.factory_handover_at', '<=', $monthEnd->toDateString())
+            ->selectRaw('DATE(order_items.factory_handover_at) as shipment_date')
+            ->selectRaw("COALESCE(categories.name, 'Tanpa kategori') as category_name")
+            ->selectRaw('SUM('.$factoryQuantitySql.') as total_quantity')
+            ->groupBy('shipment_date', 'category_name')
+            ->orderByDesc('shipment_date')
+            ->orderByDesc('total_quantity')
+            ->get();
+
+        $baliSalesMonth = DB::table('order_events')
+            ->join('order_items', 'order_items.id', '=', 'order_events.order_item_id')
+            ->leftJoin('categories', 'categories.id', '=', 'order_items.category_id')
+            ->where('order_events.type', 'customer_shipped')
+            ->whereNotNull('order_events.quantity')
+            ->where('order_events.occurred_at', '>=', $monthStartTimestamp)
+            ->where('order_events.occurred_at', '<', $monthEndTimestamp)
+            ->selectRaw("COALESCE(categories.name, 'Tanpa kategori') as category_name")
+            ->selectRaw('SUM(order_events.quantity) as total_quantity')
+            ->groupBy('category_name')
+            ->orderByDesc('total_quantity')
+            ->get();
+
+        $baliSalesYear = DB::table('order_events')
+            ->join('order_items', 'order_items.id', '=', 'order_events.order_item_id')
+            ->leftJoin('categories', 'categories.id', '=', 'order_items.category_id')
+            ->where('order_events.type', 'customer_shipped')
+            ->whereNotNull('order_events.quantity')
+            ->where('order_events.occurred_at', '>=', $yearStartTimestamp)
+            ->where('order_events.occurred_at', '<', $yearEndTimestamp)
+            ->selectRaw("COALESCE(categories.name, 'Tanpa kategori') as category_name")
+            ->selectRaw('SUM(order_events.quantity) as total_quantity')
+            ->groupBy('category_name')
+            ->orderByDesc('total_quantity')
+            ->get();
+
+        $baliSalesDaily = DB::table('order_events')
+            ->join('order_items', 'order_items.id', '=', 'order_events.order_item_id')
+            ->leftJoin('categories', 'categories.id', '=', 'order_items.category_id')
+            ->where('order_events.type', 'customer_shipped')
+            ->whereNotNull('order_events.quantity')
+            ->where('order_events.occurred_at', '>=', $monthStartTimestamp)
+            ->where('order_events.occurred_at', '<', $monthEndTimestamp)
+            ->selectRaw('DATE(order_events.occurred_at) as sales_date')
+            ->selectRaw("COALESCE(categories.name, 'Tanpa kategori') as category_name")
+            ->selectRaw('SUM(order_events.quantity) as total_quantity')
+            ->groupBy('sales_date', 'category_name')
+            ->orderByDesc('sales_date')
+            ->orderByDesc('total_quantity')
+            ->get();
+
+        $factoryShipmentTotal = (int) $factoryShipmentMonth->sum('total_quantity');
+        $baliSalesTotal = (int) $baliSalesMonth->sum('total_quantity');
+
         $businessUnits = [
             User::UNIT_BALI => 'Pilar Bali',
             User::UNIT_FACTORY => 'Pilar Factory',
         ];
-        $employeeTypes = ['Harian', 'Borongan'];
+        $employeeTypes = ['Harian', 'Tukang', 'Borongan'];
+        $factoryPerformanceSetting = FactoryPerformanceSetting::current();
 
         return view('admin.performance.index', compact(
             'employees',
@@ -266,6 +389,15 @@ class PerformanceController extends Controller
             'ownerRevenueSummary',
             'monthStart',
             'monthEnd',
+            'factoryShipmentMonth',
+            'factoryShipmentYear',
+            'factoryShipmentDaily',
+            'factoryShipmentTotal',
+            'baliSalesMonth',
+            'factoryPerformanceSetting',
+            'baliSalesYear',
+            'baliSalesDaily',
+            'baliSalesTotal',
         ));
     }
 
@@ -279,12 +411,19 @@ class PerformanceController extends Controller
         string $timezone,
     ): array {
         $targetQuantity = (int) $assignments->sum('target_quantity');
-        $targetQuantity -= (int) $assignments->sum('cancelled_quantity');
+        $targetQuantity -= (int) $assignments->sum(
+            fn (PieceworkAssignment $assignment): int => max(
+                (int) $assignment->cancelled_quantity
+                    - (int) $assignment->cancelled_quantity_with_issue,
+                0,
+            ),
+        );
         $producedQuantity = (int) $assignments->sum('produced_quantity');
         $dueAssignments = $assignments->filter(
-            fn (PieceworkAssignment $assignment): bool => $assignment->cancelled_at === null
-                && $assignment->target_quantity > $assignment->cancelled_quantity
-                && $assignment->target_deadline->toDateString() <= $evaluationEnd->toDateString(),
+            fn (PieceworkAssignment $assignment): bool => (int) $assignment->cancelled_quantity_with_issue > 0
+                || ($assignment->cancelled_at === null
+                    && $assignment->target_quantity > $assignment->cancelled_quantity
+                    && $assignment->target_deadline->toDateString() <= $evaluationEnd->toDateString()),
         );
         $onTimeAssignments = $dueAssignments->filter(
             fn (PieceworkAssignment $assignment): bool => $assignment->completed_at !== null

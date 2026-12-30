@@ -25,7 +25,7 @@ class PayrollController extends Controller
         $validated = $request->validate([
             'period' => ['nullable', 'date_format:Y-m'],
             'business_unit' => ['nullable', 'in:bali,factory'],
-            'salary_type' => ['nullable', 'in:Harian,Borongan'],
+            'salary_type' => ['nullable', 'in:Harian,Tukang,Borongan'],
         ]);
         $period = $validated['period'] ?? $localToday->format('Y-m');
         $salaryType = $validated['salary_type'] ?? '';
@@ -47,10 +47,18 @@ class PayrollController extends Controller
         if (! in_array($unitFilter, ['', ...$allowedUnits], true)) {
             $unitFilter = '';
         }
+        $canViewTukang = $user->activeBusinessUnit() === User::UNIT_FACTORY
+            && in_array(User::UNIT_FACTORY, $allowedUnits, true);
+        abort_if($salaryType === 'Tukang' && ! $canViewTukang, 403);
 
         $employees = Employee::query()
             ->whereIn('business_unit', $allowedUnits)
             ->when($unitFilter !== '', fn ($query) => $query->where('business_unit', $unitFilter))
+            ->when($salaryType === 'Tukang', fn ($query) => $query
+                ->where('business_unit', User::UNIT_FACTORY)
+                ->where('employee_type', 'Tukang'))
+            ->when(in_array($salaryType, ['Harian', 'Borongan'], true), fn ($query) => $query
+                ->where('employee_type', $salaryType))
             ->whereDate('started_at', '<=', $periodEnd->toDateString())
             ->where(function ($query) use ($periodStart) {
                 $query->whereNull('inactive_at')
@@ -70,10 +78,10 @@ class PayrollController extends Controller
             ->whereDate('attendance_date', '>=', $periodStart->toDateString())
             ->whereDate('attendance_date', '<=', $periodEnd->toDateString())
             ->select('employee_id')
-            ->selectRaw('SUM(CASE WHEN work_type = ? THEN 1 ELSE 0 END) as daily_sessions', ['Harian'])
+            ->selectRaw('SUM(CASE WHEN work_type IN (?, ?) THEN 1 ELSE 0 END) as daily_sessions', ['Harian', 'Tukang'])
             ->selectRaw(
-                'SUM(CASE WHEN work_type = ? THEN daily_pay_amount ELSE 0 END) as daily_pay_total',
-                ['Harian'],
+                'SUM(CASE WHEN work_type IN (?, ?) THEN daily_pay_amount ELSE 0 END) as daily_pay_total',
+                ['Harian', 'Tukang'],
             )
             ->selectRaw(
                 'SUM(CASE WHEN work_type = ? THEN piecework_amount ELSE 0 END) as piecework_pay_total',
@@ -132,7 +140,9 @@ class PayrollController extends Controller
                 'piecework_salary_due' => $pieceworkSalaryDue,
                 'salary_due' => $salaryType === 'Harian'
                     ? $dailySalaryDue
-                    : ($salaryType === 'Borongan' ? $pieceworkSalaryDue : max(round($salaryTotal - $salaryPaid, 2), 0)),
+                    : (in_array($salaryType, ['Tukang', 'Borongan'], true)
+                        ? $pieceworkSalaryDue
+                        : max(round($salaryTotal - $salaryPaid, 2), 0)),
                 'cashbond_paid' => round((float) $employee->payrollPayments->sum('cashbond_paid'), 2),
             ];
         }
@@ -144,6 +154,11 @@ class PayrollController extends Controller
         $payrollEmployeeIds = Employee::query()
             ->whereIn('business_unit', $allowedUnits)
             ->when($unitFilter !== '', fn ($query) => $query->where('business_unit', $unitFilter))
+            ->when($salaryType === 'Tukang', fn ($query) => $query
+                ->where('business_unit', User::UNIT_FACTORY)
+                ->where('employee_type', 'Tukang'))
+            ->when(in_array($salaryType, ['Harian', 'Borongan'], true), fn ($query) => $query
+                ->where('employee_type', $salaryType))
             ->whereDate('started_at', '<=', $periodEnd->toDateString())
             ->where(function ($query) use ($periodStart): void {
                 $query->whereNull('inactive_at')
@@ -155,8 +170,8 @@ class PayrollController extends Controller
             ->where('attendance_status', 'Hadir')
             ->whereBetween('attendance_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
             ->selectRaw(
-                'COALESCE(SUM(CASE WHEN work_type = ? THEN daily_pay_amount ELSE 0 END), 0) as daily_pay_total',
-                ['Harian'],
+                'COALESCE(SUM(CASE WHEN work_type IN (?, ?) THEN daily_pay_amount ELSE 0 END), 0) as daily_pay_total',
+                ['Harian', 'Tukang'],
             )
             ->selectRaw(
                 'COALESCE(SUM(CASE WHEN work_type = ? THEN piecework_amount ELSE 0 END), 0) as piecework_pay_total',
@@ -199,6 +214,11 @@ class PayrollController extends Controller
         $activeEmployeeCount = Employee::query()
             ->whereIn('business_unit', $allowedUnits)
             ->when($unitFilter !== '', fn ($query) => $query->where('business_unit', $unitFilter))
+            ->when($salaryType === 'Tukang', fn ($query) => $query
+                ->where('business_unit', User::UNIT_FACTORY)
+                ->where('employee_type', 'Tukang'))
+            ->when(in_array($salaryType, ['Harian', 'Borongan'], true), fn ($query) => $query
+                ->where('employee_type', $salaryType))
             ->where('status', 'Aktif')
             ->count();
 
@@ -209,6 +229,7 @@ class PayrollController extends Controller
             'periodStart',
             'periodEnd',
             'salaryType',
+            'canViewTukang',
             'businessUnits',
             'unitFilter',
             'canSelectUnit',
@@ -227,7 +248,7 @@ class PayrollController extends Controller
         $localToday = now($request->user()->timezone())->startOfDay();
         $validated = $request->validate([
             'period' => ['required', 'date_format:Y-m'],
-            'salary_type' => ['nullable', 'in:Harian,Borongan'],
+            'salary_type' => ['nullable', 'in:Harian,Tukang,Borongan'],
             'salary_payment' => ['exclude_if:pay_all,1', 'sometimes', 'required', 'numeric', 'min:0'],
             'pay_all' => ['nullable', 'boolean'],
             'cashbond_payment' => ['nullable', 'numeric', 'min:0'],
@@ -237,6 +258,7 @@ class PayrollController extends Controller
         $salaryType = $validated['salary_type'] ?? '';
         abort_if($period > $localToday->format('Y-m'), 422, 'Bulan yang dipilih belum dimulai.');
         abort_unless($request->user()->canAccessUnit($employee->business_unit), 404);
+        abort_unless($this->salaryTypeMatchesEmployee($employee, $salaryType), 404);
         abort_if(
             $request->user()->isOwner()
                 && $employee->business_unit !== $request->user()->activeBusinessUnit(),
@@ -249,6 +271,7 @@ class PayrollController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
             abort_unless($request->user()->canAccessUnit($employee->business_unit), 404);
+            abort_unless($this->salaryTypeMatchesEmployee($employee, $salaryType), 404);
             abort_if(
                 $request->user()->isOwner()
                     && $employee->business_unit !== $request->user()->activeBusinessUnit(),
@@ -309,7 +332,9 @@ class PayrollController extends Controller
             $pieceworkSalaryDue = max(round($pieceworkPayTotal - $pieceworkSalaryPaidBefore, 2), 0);
             $salaryDue = $salaryType === 'Harian'
                 ? $dailySalaryDue
-                : ($salaryType === 'Borongan' ? $pieceworkSalaryDue : round($dailySalaryDue + $pieceworkSalaryDue, 2));
+                : (in_array($salaryType, ['Tukang', 'Borongan'], true)
+                    ? $pieceworkSalaryDue
+                    : round($dailySalaryDue + $pieceworkSalaryDue, 2));
             $salaryPaid = (bool) ($validated['pay_all'] ?? false)
                 ? $salaryDue
                 : round((float) ($validated['salary_payment'] ?? $salaryDue), 2);
@@ -320,7 +345,7 @@ class PayrollController extends Controller
                 ]);
             }
 
-            $dailySalaryPaid = $salaryType === 'Borongan'
+            $dailySalaryPaid = in_array($salaryType, ['Tukang', 'Borongan'], true)
                 ? 0
                 : min($salaryPaid, $dailySalaryDue);
             $pieceworkSalaryPaid = $salaryType === 'Harian'
@@ -424,5 +449,15 @@ class PayrollController extends Controller
         if (preg_match('/\A\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\z/', $amount) === 1) {
             $request->merge([$field => str_replace(',', '', $amount)]);
         }
+    }
+
+    private function salaryTypeMatchesEmployee(Employee $employee, string $salaryType): bool
+    {
+        return match ($salaryType) {
+            'Harian', 'Borongan' => $employee->employee_type === $salaryType,
+            'Tukang' => $employee->business_unit === User::UNIT_FACTORY
+                && $employee->employee_type === 'Tukang',
+            default => true,
+        };
     }
 }

@@ -7,7 +7,7 @@
         <div>
             <p class="page-eyebrow">Pilar Factory / Produksi</p>
             <h1>Produk Subcon</h1>
-            <p>Kelola produk order yang sedang dikerjakan oleh subkontraktor.</p>
+            <p>Kelola produk order yang sedang dikerjakan oleh subcon.</p>
         </div>
     </div>
 
@@ -97,7 +97,7 @@
                                     @else
                                         {{ $order->order_id }}
                                     @endif
-                                    <small>{{ $order->deadline?->format('d/m/Y') ?? 'Tanpa deadline' }}</small>
+                                    <small>{{ $order->deadline?->format('M d Y') ?? 'Tanpa deadline' }}</small>
                                 </td>
                                 <td>
                                     @foreach($order->items as $item)
@@ -184,7 +184,7 @@
                             <td>{{ $assignment->subcontractor->name }}</td>
                             <td>{{ $assignment->assigned_quantity }}</td>
                             <td>{{ $assignment->qty_completed }} / {{ $assignment->assigned_quantity }}</td>
-                            <td>{{ $assignment->target_deadline?->format('d/m/Y') ?? 'Tanpa deadline' }}</td>
+                            <td>{{ $assignment->target_deadline?->format('M d Y') ?? 'Tanpa deadline' }}</td>
                             <td>
                                 <form
                                     action="{{ route('subcontractor-assignments.update', $assignment) }}"

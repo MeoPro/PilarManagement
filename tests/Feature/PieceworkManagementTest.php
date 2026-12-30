@@ -27,11 +27,13 @@ it('records Bali piecework without creating attendance and calculates each item 
         ->get(route('admin.attendance.index', ['work_type' => 'Borongan']))
         ->assertSee('Absensi Borongan')
         ->assertSee('Harga per barang')
-        ->assertSeeText('+ Tambah Borongan')
+        ->assertSeeText('+ Tugaskan Borongan')
+        ->assertDontSeeText('Catat hasil langsung')
         ->assertDontSeeText('Tambah tugas')
-        ->assertSee('name="piecework_items[0][quantity]" value="1"', false)
+        ->assertDontSeeText('Hasil finishing')
+        ->assertDontSeeText('SPK / Order')
+        ->assertSee('name="target_quantity"', false)
         ->assertSee('Deadline')
-        ->assertSee('Tanggal')
         ->assertSee(route('admin.employees.attendance', [$employee, 'morning']), false);
 
     $this->post(route('admin.employees.piecework-production.store', $employee), [
@@ -47,11 +49,7 @@ it('records Bali piecework without creating attendance and calculates each item 
         ->assertSessionHas('success', 'Hasil borongan Pilar Bali berhasil dicatat tanpa membuat absensi.');
 
     $this->get(route('admin.attendance.index', ['work_type' => 'Borongan']))
-        ->assertSeeText('+ Tambah Borongan')
-        ->assertSeeText('List Borongan (1)')
-        ->assertSeeText('Hasil Borongan Hari Ini')
-        ->assertSeeText('Sisa 14 hari')
-        ->assertSeeText('Kursi')
+        ->assertSeeText('+ Tugaskan Borongan')
         ->assertDontSeeText('Tambah tugas');
 
     $this->post(route('admin.employees.piecework-production.store', $employee), [
@@ -95,9 +93,9 @@ it('creates active Bali Borongan tasks and shows completion and cancellation act
 
     $this->actingAs($admin)
         ->get(route('admin.attendance.index', ['work_type' => 'Borongan']))
-        ->assertSeeText('+ Tambah Borongan')
+        ->assertSeeText('+ Tugaskan Borongan')
         ->assertSee(route('admin.employees.piecework-assignments.store', $employee), false)
-        ->assertSeeText('Catat hasil langsung');
+        ->assertDontSeeText('Catat hasil langsung');
 
     $this->post(route('admin.employees.piecework-assignments.store', $employee), [
         'product_name' => 'Buat meja',
@@ -153,7 +151,10 @@ it('keeps employees in the attendance list for their single configured work type
         ->get(route('admin.attendance.index', ['work_type' => 'Harian']))
         ->assertSeeText($employeeWithAssignment->full_name)
         ->assertSeeText($employeeWithoutAssignment->full_name)
-        ->assertDontSeeText($boronganEmployee->full_name);
+        ->assertDontSeeText($boronganEmployee->full_name)
+        ->assertDontSeeText('Custom Borongan')
+        ->assertDontSeeText('Finishing (')
+        ->assertDontSeeText('SPK #');
 
     $this->get(route('admin.attendance.index', ['work_type' => 'Borongan']))
         ->assertDontSeeText($employeeWithAssignment->full_name)
@@ -182,7 +183,7 @@ it('does not pay daily wages for Bali Borongan attendance', function () {
     $this->actingAs($admin)
         ->get(route('admin.attendance.index', ['work_type' => 'Borongan']))
         ->assertSee(route('admin.employees.attendance', [$employee, 'morning']), false)
-        ->assertSee(route('admin.employees.piecework-production.store', $employee), false);
+        ->assertDontSee(route('admin.employees.piecework-production.store', $employee), false);
 
     $this->actingAs($admin)
         ->post(route('admin.employees.attendance', [$employee, 'morning']), [
@@ -253,13 +254,16 @@ it('loads Factory order products for a Factory admin', function () {
         'total_order' => 1000,
         'status' => 'Proses Produksi',
     ]);
-    $order->items()->create([
+    $orderItem = $order->items()->create([
         'product' => 'Factory Filter Product',
         'qty' => 10,
+        'qty_completed' => 1,
         'price' => 100,
         'source' => 'Order',
         'status' => 'Produksi',
+        'factory_status' => 'Produksi',
         'factory_drawing_image' => 'orders/factory-drawings/filter.png',
+        'factory_sale_price' => 200,
     ]);
     $employee = Employee::factory()->create([
         'business_unit' => User::UNIT_FACTORY,
@@ -271,8 +275,251 @@ it('loads Factory order products for a Factory admin', function () {
         ->get(route('admin.attendance.index', ['work_type' => 'Borongan']))
         ->assertSeeText('SPK-FACTORY-FILTER')
         ->assertSeeText('Factory Filter Product')
-        ->assertSeeText('+ Tambah Borongan')
-        ->assertSee(route('admin.employees.piecework-production.store', $employee), false);
+        ->assertSeeText('+ Tugaskan Borongan')
+        ->assertSee(route('order-items.piecework-assignments.store', $orderItem), false)
+        ->assertSee('data-order-deadline-warning', false)
+        ->assertDontSee(route('admin.employees.piecework-production.store', $employee), false);
+});
+
+it('keeps remaining PF finishing work assignable while locking active Borongan task details', function () {
+    $this->travelTo('2026-12-29 12:00:00');
+    $admin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['attendance', 'order_products', 'orders'],
+    ]);
+    $employee = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Borongan',
+    ]);
+    $nextEmployee = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Borongan',
+    ]);
+    $guest = Guest::create(['name' => 'Remaining Finishing Guest']);
+    $order = Order::create([
+        'order_id' => 'SPK-REMAINING-FINISHING',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'total_order' => 200000,
+        'deadline' => '2026-12-30',
+        'factory_deadline' => '2026-12-30',
+        'status' => 'Finishing',
+    ]);
+    $orderItem = $order->items()->create([
+        'product' => 'Remaining Finishing Chair',
+        'qty' => 10,
+        'qty_completed' => 10,
+        'borongan_finished_quantity' => 1,
+        'price' => 10000,
+        'factory_sale_price' => 20000,
+        'source' => 'Order',
+        'status' => 'Finishing',
+        'factory_status' => 'Finishing',
+        'factory_drawing_image' => 'orders/factory-drawings/remaining-finishing.png',
+    ]);
+    $assignment = PieceworkAssignment::factory()
+        ->for($employee)
+        ->create([
+            'order_item_id' => $orderItem->id,
+            'assigned_by_id' => $admin->id,
+            'product_name' => $orderItem->product,
+            'target_quantity' => 1,
+            'unit_price' => 1000,
+            'target_deadline' => '2026-12-30',
+            'is_rework' => false,
+        ]);
+
+    $this->actingAs($admin)
+        ->get(route('admin.attendance.index', ['work_type' => 'Borongan']))
+        ->assertSeeText('+ Tugaskan Borongan')
+        ->assertDontSeeText('Edit tugas')
+        ->assertSee('data-available="8"', false)
+        ->assertDontSee('<details class="piecework-assignment-list" open', false);
+
+    $this->patch(route('admin.piecework-assignments.update', $assignment), [
+        'target_quantity' => 1,
+        'unit_price' => '1,500',
+        'target_deadline' => '2026-12-30',
+    ])->assertSessionHasErrors('assignment');
+
+    $this->assertDatabaseHas('piecework_assignments', [
+        'id' => $assignment->id,
+        'unit_price' => 1000,
+    ]);
+
+    $this->patch(route('piecework-assignments.update', $assignment), [
+        'target_quantity' => 1,
+        'unit_price' => '2,000',
+        'target_deadline' => '2026-12-30',
+    ])->assertSessionHasErrors('assignment');
+
+    $this->post(route('order-items.piecework-assignments.store', $orderItem), [
+        'employee_id' => $nextEmployee->id,
+        'work_type' => 'Borongan',
+        'target_quantity' => 1,
+        'unit_price' => '1,000',
+        'target_deadline' => '2026-12-30',
+    ])->assertSessionHas('success', 'Tugas berhasil ditugaskan kepada Borongan.');
+
+    $this->assertDatabaseCount('piecework_assignments', 2);
+    $this->get(route('order-products.index'))
+        ->assertSeeText('Tugaskan Borongan')
+        ->assertDontSeeText('Edit tugas');
+});
+
+it('shows each order item production progress from its own completed quantity', function () {
+    $admin = User::factory()->factoryAdmin()->create();
+    $guest = Guest::create(['name' => 'Order Progress Guest']);
+    $order = Order::create([
+        'order_id' => 'SPK-ITEM-PROGRESS',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'total_order' => 1000,
+        'status' => 'Finishing',
+    ]);
+    $order->items()->create([
+        'product' => 'First completed item',
+        'qty' => 1,
+        'qty_completed' => 1,
+        'borongan_finished_quantity' => 1,
+        'price' => 100,
+        'source' => 'Order',
+        'status' => 'Finishing',
+        'factory_status' => 'Finishing',
+    ]);
+    $secondItem = $order->items()->create([
+        'product' => 'Second completed item',
+        'qty' => 10,
+        'qty_completed' => 10,
+        'borongan_finished_quantity' => 1,
+        'price' => 100,
+        'source' => 'Order',
+        'status' => 'Finishing',
+        'factory_status' => 'Finishing',
+    ]);
+
+    $response = $this->actingAs($admin)->get(route('orders.show', $order))->assertOk();
+    $html = $response->getContent();
+    $rowStart = strrpos($html, 'data-order-item-id="'.$secondItem->id.'"');
+    expect($rowStart)->not->toBeFalse();
+    $rowEnd = strpos($html, '</tr>', $rowStart);
+    $secondItemRow = substr($html, $rowStart, $rowEnd - $rowStart);
+
+    expect($secondItemRow)->toContain('10/10')
+        ->and($secondItemRow)->toContain('1/10');
+});
+
+it('completes Factory Borongan finishing when the mockup exists in the PF image gallery', function () {
+    $admin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['attendance', 'order_products', 'orders'],
+    ]);
+    $employee = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Borongan',
+    ]);
+    $guest = Guest::create(['name' => 'Factory Finishing Guest']);
+    $order = Order::create([
+        'order_id' => 'SPK-FACTORY-FINISHING-COMPLETE',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'total_order' => 1000,
+        'status' => 'Finishing',
+    ]);
+    $orderItem = $order->items()->create([
+        'product' => 'Factory Finishing Chair',
+        'qty' => 10,
+        'qty_completed' => 10,
+        'borongan_finished_quantity' => 1,
+        'price' => 100,
+        'factory_sale_price' => 200,
+        'source' => 'Order',
+        'status' => 'Finishing',
+        'factory_status' => 'Finishing',
+        'factory_drawing_images' => ['orders/factory-drawings/mockup-pf.png'],
+    ]);
+    $assignment = PieceworkAssignment::factory()
+        ->for($employee)
+        ->create([
+            'order_item_id' => $orderItem->id,
+            'assigned_by_id' => $admin->id,
+            'product_name' => $orderItem->product,
+            'target_quantity' => 1,
+            'unit_price' => 20000,
+            'is_rework' => false,
+        ]);
+
+    $this->actingAs($admin)
+        ->from(route('orders.show', $order))
+        ->patch(route('admin.piecework-assignments.complete', $assignment), [
+            'quantity' => 1,
+        ])
+        ->assertRedirect(route('orders.show', $order))
+        ->assertSessionHas('success', 'Jumlah penugasan borongan berhasil ditandai selesai.');
+
+    $this->assertDatabaseHas('order_items', [
+        'id' => $orderItem->id,
+        'qty_completed' => 10,
+        'borongan_finished_quantity' => 2,
+    ]);
+    $this->assertDatabaseHas('piecework_items', [
+        'piecework_assignment_id' => $assignment->id,
+        'quantity' => 1,
+        'unit_price' => 20000,
+    ]);
+});
+
+it('allows a Factory Borongan assignment past the order deadline and displays a late warning', function () {
+    $this->travelTo('2026-11-16 13:00:00');
+    $admin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['attendance', 'order_products', 'orders'],
+    ]);
+    $employee = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Borongan',
+    ]);
+    $guest = Guest::create(['name' => 'Late Borongan Assignment Guest']);
+    $order = Order::create([
+        'order_id' => 'SPK-LATE-BORONGAN',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'total_order' => 100000,
+        'deadline' => '2026-11-25',
+        'factory_deadline' => '2026-11-18',
+        'status' => 'Proses Produksi',
+    ]);
+    $orderItem = $order->items()->create([
+        'product' => 'Late Finishing Chair',
+        'qty' => 10,
+        'qty_completed' => 1,
+        'price' => 10000,
+        'factory_sale_price' => 20000,
+        'factory_status' => 'Produksi',
+        'factory_drawing_image' => 'orders/factory-drawings/late-finishing.png',
+        'source' => 'Order',
+        'status' => 'Produksi',
+    ]);
+
+    $this->actingAs($admin)
+        ->get(route('admin.attendance.index', ['work_type' => 'Borongan']))
+        ->assertSeeText('+ Tugaskan Borongan')
+        ->assertSee('data-order-deadline-warning role="alert" hidden', false)
+        ->assertSee('data-deadline="2026-11-18"', false)
+        ->assertDontSee('max="2026-11-18"', false);
+
+    $this->post(route('order-items.piecework-assignments.store', $orderItem), [
+        'employee_id' => $employee->id,
+        'work_type' => 'Borongan',
+        'target_quantity' => 1,
+        'unit_price' => '1,000',
+        'target_deadline' => '2026-11-20',
+    ])->assertRedirect()
+        ->assertSessionHas('success', 'Tugas berhasil ditugaskan kepada Borongan.');
+
+    $this->assertDatabaseHas('piecework_assignments', [
+        'employee_id' => $employee->id,
+        'order_item_id' => $orderItem->id,
+        'target_deadline' => '2026-11-20 00:00:00',
+    ]);
+    $this->assertDatabaseCount('piecework_items', 0);
 });
 
 it('blocks Factory piecework production for products allocated to an active Subcon assignment', function () {
@@ -294,7 +541,9 @@ it('blocks Factory piecework production for products allocated to an active Subc
         'price' => 100,
         'source' => 'Order',
         'status' => 'Produksi',
+        'factory_status' => 'Produksi',
         'factory_drawing_image' => 'orders/factory-drawings/subcon.png',
+        'factory_sale_price' => 200,
     ]);
     $subcontractor = Subcontractor::factory()->create();
     $subcontractor->assignments()->create([
@@ -326,27 +575,112 @@ it('blocks Factory piecework production for products allocated to an active Subc
             'target_deadline' => '2026-11-20',
         ]],
     ])->assertInvalid([
-        'piecework_items.0.order_item_id' => 'Produk ini sudah dialokasikan ke Subcon dan tidak dapat dikerjakan oleh karyawan borongan PF.',
+        'piecework_items.0.order_item_id' => 'Produk yang sedang dikerjakan Subcon tidak dapat diambil untuk finishing Borongan PF.',
+    ]);
+
+    $tukang = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Tukang',
     ]);
 
     $this->post(route('order-items.piecework-assignments.store', $orderItem), [
-        'employee_id' => $employee->id,
+        'employee_id' => $tukang->id,
         'target_quantity' => 1,
         'unit_price' => '25,000',
         'target_deadline' => '2026-11-20',
     ])->assertInvalid([
-        'target_quantity' => 'Produk ini sudah dialokasikan ke Subcon dan tidak dapat ditugaskan ke borongan PF.',
+        'target_quantity' => 'Produk ini sudah dialokasikan ke Subcon dan tidak dapat ditugaskan kepada Tukang PF.',
     ]);
 
     $this->get(route('orders.show', $order))
-        ->assertSeeText('sudah dialokasikan ke Subcon dan tidak dapat ditugaskan ke borongan PF');
+        ->assertSeeText('sudah dialokasikan ke Subcon dan tidak dapat ditugaskan kepada Tukang PF');
 
     $this->assertDatabaseCount('piecework_items', 0);
     $this->assertDatabaseCount('piecework_assignments', 0);
     expect((int) $orderItem->fresh()->qty_completed)->toBe(0);
 });
 
-it('assigns multiple order products to one Factory employee in a single form', function () {
+it('shows only PF products with a work drawing and price in the Tukang SPK picker', function () {
+    $this->travelTo('2026-11-16 13:00:00');
+    $admin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['attendance', 'order_products', 'orders'],
+    ]);
+    $employee = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Tukang',
+    ]);
+    $guest = Guest::create(['name' => 'Tukang SPK Filter Guest']);
+    $order = Order::create([
+        'order_id' => 'SPK-TUKANG-ELIGIBILITY',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'total_order' => 1000,
+        'status' => 'Proses Produksi',
+    ]);
+    $validItem = $order->items()->create([
+        'product' => 'Tukang Eligible Product',
+        'qty' => 5,
+        'price' => 200,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Siap Produksi',
+        'factory_drawing_image' => 'orders/factory-drawings/tukang-eligible.png',
+        'factory_sale_price' => 400,
+    ]);
+    $newItem = $order->items()->create([
+        'product' => 'Tukang New Product',
+        'qty' => 5,
+        'price' => 200,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'None',
+        'factory_drawing_image' => 'orders/factory-drawings/tukang-new.png',
+        'factory_sale_price' => 400,
+    ]);
+    $missingDrawingItem = $order->items()->create([
+        'product' => 'Tukang Missing Drawing Product',
+        'qty' => 5,
+        'price' => 200,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Siap Produksi',
+        'factory_sale_price' => 400,
+    ]);
+    $missingPriceItem = $order->items()->create([
+        'product' => 'Tukang Missing Price Product',
+        'qty' => 5,
+        'price' => 200,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Siap Produksi',
+        'factory_drawing_image' => 'orders/factory-drawings/tukang-no-price.png',
+    ]);
+
+    $this->actingAs($admin)
+        ->get(route('admin.attendance.index', ['work_type' => 'Tukang']))
+        ->assertSeeText($order->order_id)
+        ->assertSeeText($validItem->product)
+        ->assertDontSeeText($newItem->product)
+        ->assertDontSeeText($missingDrawingItem->product)
+        ->assertDontSeeText($missingPriceItem->product);
+
+    foreach ([$newItem, $missingDrawingItem, $missingPriceItem] as $ineligibleItem) {
+        $this->post(route('admin.employees.piecework-production.store', $employee), [
+            'piecework_items' => [[
+                'order_id' => $order->id,
+                'order_item_id' => $ineligibleItem->id,
+                'product_name' => $ineligibleItem->product,
+                'quantity' => 1,
+                'unit_price' => '25,000',
+                'target_deadline' => '2026-11-20',
+            ]],
+        ])->assertSessionHasErrors('piecework_items');
+    }
+
+    $this->assertDatabaseCount('piecework_items', 0);
+});
+
+it('keeps Factory piecework assignment in the attendance workflow', function () {
     $this->travelTo('2026-11-16 13:00:00');
     $admin = User::factory()->factoryAdmin()->create();
     $employee = Employee::factory()->create([
@@ -383,68 +717,18 @@ it('assigns multiple order products to one Factory employee in a single form', f
         'factory_status' => 'Produksi',
         'factory_drawing_image' => 'orders/factory-drawings/multi-table.png',
     ]);
-    $factoryDeadline = $order->fresh()->factory_deadline;
-    $chairDeadline = $factoryDeadline->copy()->subDays(2)->toDateString();
-    $tableDeadline = $factoryDeadline->copy()->subDay()->toDateString();
-
     $this->actingAs($admin)
         ->get(route('orders.show', $order))
-        ->assertSee('data-factory-piecework-assignment-form', false)
-        ->assertSee('data-factory-piecework-add', false)
-        ->assertSee('data-deadline-days', false)
-        ->assertSee('name="assignments[0][unit_price]"', false)
-        ->assertSee('max="'.$factoryDeadline->toDateString().'"', false)
+        ->assertDontSee('data-factory-piecework-assignment-form', false)
         ->assertSeeText('Multi Chair')
-        ->assertSeeText('Multi Table')
-        ->assertDontSee(route('order-items.piecework-assignments.store', $chair), false)
-        ->assertDontSee(route('order-items.piecework-assignments.store', $table), false);
+        ->assertSeeText('Multi Table');
 
-    $this->from(route('orders.show', $order))
+    $this->actingAs($admin)
         ->post(route('orders.piecework-assignments.store', $order), [
             'employee_id' => $employee->id,
-            'assignments' => [[
-                'order_item_id' => $chair->id,
-                'target_quantity' => 3,
-                'target_deadline' => $chairDeadline,
-            ]],
-        ])
-        ->assertSessionHasErrors('assignments.0.unit_price');
+        ])->assertForbidden();
+
     $this->assertDatabaseCount('piecework_assignments', 0);
-
-    $this->post(route('orders.piecework-assignments.store', $order), [
-        'employee_id' => $employee->id,
-        'assignments' => [
-            [
-                'order_item_id' => $chair->id,
-                'target_quantity' => 3,
-                'unit_price' => '25,000',
-                'target_deadline' => $chairDeadline,
-            ],
-            [
-                'order_item_id' => $table->id,
-                'target_quantity' => 2,
-                'unit_price' => '30,000',
-                'target_deadline' => $tableDeadline,
-            ],
-        ],
-    ])->assertRedirect(route('orders.show', $order))
-        ->assertSessionHas('success', 'Penugasan borongan berhasil ditambahkan.');
-
-    $this->assertDatabaseCount('piecework_assignments', 2);
-    $this->assertDatabaseHas('piecework_assignments', [
-        'employee_id' => $employee->id,
-        'order_item_id' => $chair->id,
-        'target_quantity' => 3,
-        'unit_price' => 25000,
-        'target_deadline' => $chairDeadline.' 00:00:00',
-    ]);
-    $this->assertDatabaseHas('piecework_assignments', [
-        'employee_id' => $employee->id,
-        'order_item_id' => $table->id,
-        'target_quantity' => 2,
-        'unit_price' => 30000,
-        'target_deadline' => $tableDeadline.' 00:00:00',
-    ]);
 });
 
 it('records Factory piecework earnings at the assigned unit price', function () {
@@ -463,29 +747,31 @@ it('records Factory piecework earnings at the assigned unit price', function () 
         'guest_name' => $guest->name,
         'total_order' => 1000,
         'factory_deadline' => '2026-11-23',
-        'status' => 'Proses Produksi',
+        'status' => 'Finishing',
     ]);
     $item = $order->items()->create([
         'product' => 'Factory Payroll Chair',
         'qty' => 5,
+        'qty_completed' => 5,
+        'borongan_finished_quantity' => 0,
         'price' => 200,
+        'factory_sale_price' => 200000,
         'source' => 'Order',
-        'status' => 'Produksi',
-        'factory_status' => 'Siap Produksi',
+        'status' => 'Finishing',
+        'factory_status' => 'Finishing',
         'factory_drawing_image' => 'orders/factory-drawings/payroll-chair.png',
     ]);
 
     $this->actingAs($admin)
-        ->post(route('orders.piecework-assignments.store', $order), [
+        ->post(route('order-items.piecework-assignments.store', $item), [
             'employee_id' => $employee->id,
-            'assignments' => [[
-                'order_item_id' => $item->id,
-                'target_quantity' => 3,
-                'unit_price' => '25,000',
-                'target_deadline' => '2026-11-23',
-            ]],
+            'work_type' => 'Borongan',
+            'target_quantity' => 3,
+            'unit_price' => '25,000',
+            'target_deadline' => '2026-11-23',
         ])
-        ->assertRedirect(route('orders.show', $order));
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Tugas berhasil ditugaskan kepada Borongan.');
 
     $assignment = PieceworkAssignment::query()->firstOrFail();
     $this->assertDatabaseHas('piecework_assignments', [
@@ -493,10 +779,11 @@ it('records Factory piecework earnings at the assigned unit price', function () 
         'unit_price' => 25000,
     ]);
 
-    $this->patch(route('piecework-assignments.complete', $assignment), [
-        'quantity' => 3,
-        'note' => 'Tiga kursi selesai.',
-    ])->assertRedirect(route('orders.show', $order));
+    $this->from(route('orders.show', $order))
+        ->patch(route('piecework-assignments.complete', $assignment), [
+            'quantity' => 3,
+            'note' => 'Tiga kursi selesai.',
+        ])->assertRedirect(route('orders.show', $order));
 
     $this->assertDatabaseHas('piecework_items', [
         'employee_id' => $employee->id,
@@ -531,6 +818,7 @@ it('adds unpaid legacy Factory assignment completions to payroll when their rate
         'qty' => 10,
         'qty_completed' => 10,
         'price' => 100,
+        'factory_sale_price' => 20000,
         'source' => 'Order',
         'status' => 'Finishing',
         'factory_status' => 'Finishing',
@@ -578,7 +866,70 @@ it('adds unpaid legacy Factory assignment completions to payroll when their rate
     $this->assertDatabaseCount('piecework_items', 1);
 });
 
-it('rolls back all Factory piecework assignments when a product deadline exceeds its order deadline', function () {
+it('uses the assigned Factory Borongan rate when recording payroll', function () {
+    $admin = User::factory()->factoryAdmin()->create();
+    $employee = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Borongan',
+    ]);
+    $guest = Guest::create(['name' => 'Assigned Rate Guest']);
+    $order = Order::create([
+        'order_id' => 'SPK-ASSIGNED-RATE',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'total_order' => 1000,
+        'status' => 'Finishing',
+    ]);
+    $item = $order->items()->create([
+        'product' => 'Assigned Rate Chair',
+        'qty' => 2,
+        'qty_completed' => 2,
+        'price' => 100,
+        'factory_sale_price' => 20000,
+        'source' => 'Order',
+        'status' => 'Finishing',
+        'factory_status' => 'Finishing',
+    ]);
+    $assignment = PieceworkAssignment::factory()
+        ->for($employee)
+        ->create([
+            'order_item_id' => $item->id,
+            'assigned_by_id' => $admin->id,
+            'target_quantity' => 2,
+            'completed_quantity' => 2,
+            'unit_price' => 15000,
+            'completed_at' => now(),
+        ]);
+
+    $this->actingAs($admin)
+        ->get(route('orders.show', $order))
+        ->assertDontSee('id="assignment-pay-rate-'.$assignment->id.'"', false)
+        ->assertSeeText('Harga tugas: Rp 15.000 / unit');
+
+    $this->patch(route('piecework-assignments.rate.update', $assignment), [
+        'unit_price' => '20,000',
+    ])->assertSessionHasErrors('unit_price');
+
+    $this->assertDatabaseHas('piecework_assignments', [
+        'id' => $assignment->id,
+        'unit_price' => 15000,
+        'completed_quantity' => 2,
+    ]);
+    $this->assertDatabaseCount('piecework_items', 0);
+
+    $this->patch(route('piecework-assignments.rate.update', $assignment), [])
+        ->assertRedirect(route('orders.show', $order))
+        ->assertSessionHas('success', 'Upah borongan berhasil dicatat ke penggajian.');
+
+    $this->assertDatabaseHas('piecework_items', [
+        'piecework_assignment_id' => $assignment->id,
+        'quantity' => 2,
+        'unit_price' => 15000,
+        'line_total' => 30000,
+    ]);
+});
+
+it('rejects legacy multi-product Factory assignments regardless of deadline', function () {
     $this->travelTo('2026-11-16 13:00:00');
     $admin = User::factory()->factoryAdmin()->create();
     $employee = Employee::factory()->create([
@@ -614,30 +965,11 @@ it('rolls back all Factory piecework assignments when a product deadline exceeds
         'factory_status' => 'Produksi',
         'factory_drawing_image' => 'orders/factory-drawings/deadline-table.png',
     ]);
-    $factoryDeadline = $order->fresh()->factory_deadline;
-    $validDeadline = $factoryDeadline->toDateString();
-    $invalidDeadline = $factoryDeadline->copy()->addDay()->toDateString();
-
     $this->actingAs($admin)
         ->post(route('orders.piecework-assignments.store', $order), [
             'employee_id' => $employee->id,
-            'assignments' => [
-                [
-                    'order_item_id' => $chair->id,
-                    'target_quantity' => 3,
-                    'unit_price' => '25,000',
-                    'target_deadline' => $validDeadline,
-                ],
-                [
-                    'order_item_id' => $table->id,
-                    'target_quantity' => 2,
-                    'unit_price' => '30,000',
-                    'target_deadline' => $invalidDeadline,
-                ],
-            ],
-        ])->assertInvalid([
-            'assignments.1.target_deadline' => 'Deadline penugasan borongan tidak boleh melebihi deadline order ('.$factoryDeadline->format('d/m/Y').').',
-        ]);
+            'assignments' => [],
+        ])->assertForbidden();
 
     $this->assertDatabaseCount('piecework_assignments', 0);
 });
@@ -656,9 +988,12 @@ it('assigns a single SPK product across factory employees without exceeding its 
     $orderItem = $order->items()->create([
         'product' => 'SPK Chair',
         'qty' => 10,
+        'qty_completed' => 10,
         'price' => 100,
+        'factory_sale_price' => 300000,
         'source' => 'Order',
-        'status' => 'Produksi',
+        'status' => 'Finishing',
+        'factory_status' => 'Finishing',
         'factory_drawing_image' => 'orders/factory-drawings/piecework.png',
     ]);
     $employees = collect(range(1, 3))->map(fn (int $number) => Employee::factory()->create([
@@ -669,39 +1004,34 @@ it('assigns a single SPK product across factory employees without exceeding its 
         'daily_wage' => null,
     ]));
 
+    foreach ([6, 4] as $index => $quantity) {
+        $this->actingAs($admin)->post(route('order-items.piecework-assignments.store', $orderItem), [
+            'employee_id' => $employees[$index]->id,
+            'work_type' => 'Borongan',
+            'target_quantity' => $quantity,
+            'unit_price' => '25,000',
+            'target_deadline' => '2026-11-30',
+        ])->assertRedirect()
+            ->assertSessionHas('success', 'Tugas berhasil ditugaskan kepada Borongan.');
+    }
+
+    $this->actingAs($admin)
+        ->from(route('order-products.index'))
+        ->post(route('order-items.piecework-assignments.store', $orderItem), [
+            'employee_id' => $employees[2]->id,
+            'work_type' => 'Borongan',
+            'target_quantity' => 1,
+            'unit_price' => '25,000',
+            'target_deadline' => '2026-11-30',
+        ])->assertSessionHasErrors('target_quantity');
+
+    expect(PieceworkAssignment::query()->where('order_item_id', $orderItem->id)->sum('target_quantity'))->toBe(10);
+    $this->assertDatabaseCount('employee_attendances', 0);
+
     $this->actingAs($admin)
         ->get(route('admin.attendance.index', ['work_type' => 'Borongan']))
         ->assertSeeText('SPK-PIECEWORK-10')
         ->assertSeeText('SPK Chair');
-
-    foreach ([6, 4] as $index => $quantity) {
-        $this->post(route('admin.employees.piecework-production.store', $employees[$index]), [
-            'piecework_items' => [[
-                'order_id' => $order->id,
-                'order_item_id' => $orderItem->id,
-                'product_name' => 'SPK Chair',
-                'quantity' => $quantity,
-                'unit_price' => '25,000',
-                'target_deadline' => '2026-11-30',
-            ]],
-        ])->assertRedirect()
-            ->assertSessionHas('success', 'Hasil borongan berhasil dicatat tanpa mengubah absensi.');
-    }
-
-    $this->from(route('admin.attendance.index', ['work_type' => 'Borongan']))
-        ->post(route('admin.employees.piecework-production.store', $employees[2]), [
-            'piecework_items' => [[
-                'order_id' => $order->id,
-                'order_item_id' => $orderItem->id,
-                'product_name' => 'SPK Chair',
-                'quantity' => 1,
-                'unit_price' => '25,000',
-                'target_deadline' => '2026-11-30',
-            ]],
-        ])->assertSessionHasErrors('piecework_items.0.order_item_id');
-
-    expect(PieceworkItem::query()->where('order_item_id', $orderItem->id)->sum('quantity'))->toBe(10);
-    $this->assertDatabaseCount('employee_attendances', 0);
 
     $this->get(route('orders.show', $order))
         ->assertSeeText('Rincian Pekerjaan Factory')
@@ -711,7 +1041,7 @@ it('assigns a single SPK product across factory employees without exceeding its 
         ->assertSeeText('4');
 });
 
-it('allows editing an active Factory piecework assignment from the order detail', function () {
+it('keeps an active Factory assignment immutable from the order detail', function () {
     $this->travelTo('2026-11-16 13:00:00');
     $admin = User::factory()->factoryAdmin()->create();
     $guest = Guest::create(['name' => 'Editable Piecework Guest']);
@@ -733,7 +1063,7 @@ it('allows editing an active Factory piecework assignment from the order detail'
     $employees = collect(range(1, 2))->map(fn (int $number) => Employee::factory()->create([
         'full_name' => "Editable Worker {$number}",
         'business_unit' => User::UNIT_FACTORY,
-        'employee_type' => 'Borongan',
+        'employee_type' => 'Tukang',
         'started_at' => '2026-11-02',
     ]));
     $assignment = PieceworkAssignment::factory()
@@ -743,13 +1073,13 @@ it('allows editing an active Factory piecework assignment from the order detail'
             'assigned_by_id' => $admin->id,
             'product_name' => 'Editable Chair',
             'target_quantity' => 10,
+            'unit_price' => 25000,
             'target_deadline' => '2026-11-20',
         ]);
 
     $this->actingAs($admin)
         ->get(route('orders.show', $order))
-        ->assertSeeText('Edit penugasan')
-        ->assertSee(route('piecework-assignments.update', $assignment), false);
+        ->assertDontSeeText('Edit penugasan');
 
     $this->post(route('admin.employees.piecework-production.store', $employees[0]), [
         'piecework_items' => [[
@@ -763,26 +1093,23 @@ it('allows editing an active Factory piecework assignment from the order detail'
         ]],
     ])->assertRedirect();
 
-    $this->get(route('orders.show', $order))
-        ->assertSee('min="4"', false);
-
     $this->patch(route('piecework-assignments.update', $assignment), [
         'employee_id' => $employees[1]->id,
         'target_quantity' => 6,
         'target_deadline' => '2026-11-21',
         'unit_price' => '30,000',
-    ])->assertRedirect(route('orders.show', $order));
+    ])->assertSessionHasErrors('assignment');
 
     $this->assertDatabaseHas('piecework_assignments', [
         'id' => $assignment->id,
-        'employee_id' => $employees[1]->id,
-        'target_quantity' => 6,
-        'unit_price' => 30000,
-        'target_deadline' => '2026-11-21 00:00:00',
+        'employee_id' => $employees[0]->id,
+        'target_quantity' => 10,
+        'unit_price' => 25000,
+        'target_deadline' => '2026-11-20 00:00:00',
     ]);
 });
 
-it('records assigned factory production asynchronously and enforces the employee target', function () {
+it('records assigned factory finishing and enforces the employee target', function () {
     $this->travelTo('2026-11-16 13:00:00');
     $admin = User::factory()->factoryAdmin()->create();
     $guest = Guest::create(['name' => 'Assigned Piecework Guest']);
@@ -791,14 +1118,17 @@ it('records assigned factory production asynchronously and enforces the employee
         'guest_id' => $guest->id,
         'guest_name' => $guest->name,
         'total_order' => 1000,
-        'status' => 'Proses Produksi',
+        'status' => 'Finishing',
     ]);
     $orderItem = $order->items()->create([
         'product' => 'Assigned Chair',
         'qty' => 8,
+        'qty_completed' => 8,
         'price' => 100,
+        'factory_sale_price' => 100000,
         'source' => 'Order',
-        'status' => 'Produksi',
+        'status' => 'Finishing',
+        'factory_status' => 'Finishing',
         'factory_drawing_image' => 'orders/factory-drawings/assigned.png',
     ]);
     $employee = Employee::factory()->create([
@@ -817,7 +1147,7 @@ it('records assigned factory production asynchronously and enforces the employee
 
     $this->actingAs($admin)
         ->get(route('admin.attendance.index', ['work_type' => 'Borongan']))
-        ->assertSeeText('List Borongan')
+        ->assertSeeText('List Finishing Borongan')
         ->assertSeeText('Assigned Chair')
         ->assertSeeText('SPK #SPK-ASSIGNED-1');
 
@@ -834,14 +1164,15 @@ it('records assigned factory production asynchronously and enforces the employee
             ]],
         ])
         ->assertRedirect()
-        ->assertSessionHas('success', 'Hasil borongan berhasil dicatat tanpa mengubah absensi.');
+        ->assertSessionHas('success', 'Hasil finishing Borongan berhasil dicatat.');
 
     $this->assertDatabaseHas('piecework_items', [
         'piecework_assignment_id' => $assignment->id,
         'product_name' => 'Assigned Chair',
         'quantity' => 2,
     ]);
-    expect((int) $orderItem->fresh()->qty_completed)->toBe(2);
+    expect((int) $orderItem->fresh()->borongan_finished_quantity)->toBe(2)
+        ->and((int) $orderItem->fresh()->qty_completed)->toBe(8);
 
     $this->travelTo('2026-11-17 13:00:00');
     $this->postJson(route('admin.employees.piecework-production.store', $employee), [
@@ -855,12 +1186,12 @@ it('records assigned factory production asynchronously and enforces the employee
             'target_deadline' => '2026-11-18',
         ]],
     ])->assertUnprocessable()
-        ->assertJsonValidationErrors('piecework_items');
+        ->assertJsonValidationErrors('piecework_items.0.quantity');
 
     expect(EmployeeAttendance::query()->where('employee_id', $employee->id)->count())->toBe(0);
 });
 
-it('shows remaining days and lets attendance users edit, complete, and cancel Borongan quantities', function () {
+it('shows remaining days and lets attendance users complete and cancel Borongan quantities without editing task data', function () {
     $this->travelTo('2026-11-16 08:00:00');
     $admin = User::factory()->admin()->create();
     $employee = Employee::factory()->create([
@@ -873,7 +1204,7 @@ it('shows remaining days and lets attendance users edit, complete, and cancel Bo
         'assigned_by_id' => $admin->id,
         'product_name' => 'Kursi',
         'target_quantity' => 10,
-        'unit_price' => 10000,
+        'unit_price' => 15000,
         'target_deadline' => '2026-11-20',
     ]);
     expect($assignment->completed_at)->toBeNull();
@@ -887,27 +1218,30 @@ it('shows remaining days and lets attendance users edit, complete, and cancel Bo
         ->assertSeeText('Jumlah barang')
         ->assertSeeText('Selesaikan tugas')
         ->assertSeeText('Batalkan tugas')
+        ->assertSee('value="kesalahan_input"', false)
+        ->assertSee('value="tidak_hadir"', false)
+        ->assertSee('value="pengerjaan_lama"', false)
         ->assertSeeText('Semua')
-        ->assertSeeText('Simpan perubahan')
-        ->assertSeeText('Alasan / catatan');
+        ->assertDontSeeText('Simpan perubahan')
+        ->assertSeeText('Catatan (opsional)');
 
     $this->patch(route('admin.piecework-assignments.update', $assignment), [
         'product_name' => 'Kursi Ukir',
         'target_quantity' => 10,
         'unit_price' => '15,000',
         'target_deadline' => '2026-11-20',
-    ])->assertRedirect()
-        ->assertSessionHas('success', 'Tugas Borongan berhasil diperbarui.');
+    ])->assertSessionHasErrors('assignment');
 
     $this->assertDatabaseHas('piecework_assignments', [
         'id' => $assignment->id,
-        'product_name' => 'Kursi Ukir',
+        'product_name' => 'Kursi',
         'target_quantity' => 10,
         'unit_price' => 15000,
     ]);
 
     $this->post(route('admin.piecework-assignments.cancel-quantity', $assignment), [
         'quantity' => 3,
+        'cancellation_reason' => 'pengerjaan_lama',
         'note' => 'Jumlah pesanan dikurangi.',
     ])->assertRedirect()
         ->assertSessionHas('success', 'Jumlah target Borongan berhasil dibatalkan.');
@@ -948,15 +1282,17 @@ it('shows remaining days and lets attendance users edit, complete, and cancel Bo
         'target_quantity' => 8,
         'unit_price' => '15,000',
         'target_deadline' => '2026-11-20',
-    ])->assertSessionHasErrors('target_quantity');
+    ])->assertSessionHasErrors('assignment');
 
     $this->post(route('admin.piecework-assignments.cancel-quantity', $assignment), [
         'quantity' => 2,
+        'cancellation_reason' => 'tidak_hadir',
         'note' => 'Target dibatalkan sebagian.',
     ])->assertSessionHasErrors('quantity');
 
     $this->post(route('admin.piecework-assignments.cancel-quantity', $assignment), [
         'quantity' => 1,
+        'cancellation_reason' => 'kesalahan_input',
         'note' => 'Sisa target dibatalkan.',
     ])->assertRedirect()
         ->assertSessionHas('success', 'Jumlah target Borongan berhasil dibatalkan.');
@@ -965,13 +1301,87 @@ it('shows remaining days and lets attendance users edit, complete, and cancel Bo
     expect($assignment->cancelled_at)->not->toBeNull()
         ->and((int) $assignment->cancelled_quantity)->toBe(4)
         ->and((int) $assignment->cancelled_by_id)->toBe($admin->id);
+    expect($assignment->cancellation_reason)->toBe('kesalahan_input');
+    expect((int) $assignment->cancelled_quantity_with_issue)->toBe(3);
 
     $this->get(route('admin.performance.index', [
         'month' => '2026-11',
         'employee_type' => 'Borongan',
     ]))
-        ->assertSeeText('100,0% produk selesai')
-        ->assertSeeText('6 / 6 produk');
+        ->assertSeeText('66,7% produk selesai')
+        ->assertSeeText('6 / 9 produk');
+});
+
+it('records each allowed cancellation reason without paying cancelled quantities', function (
+    string $cancellationReason,
+    int $expectedIssueQuantity,
+) {
+    $this->travelTo('2026-11-16 08:00:00');
+    $admin = User::factory()->admin()->create();
+    $employee = Employee::factory()->create([
+        'business_unit' => User::UNIT_BALI,
+        'employee_type' => 'Borongan',
+    ]);
+    $assignment = PieceworkAssignment::create([
+        'employee_id' => $employee->id,
+        'assigned_by_id' => $admin->id,
+        'product_name' => 'Meja',
+        'target_quantity' => 2,
+        'unit_price' => 10000,
+        'target_deadline' => '2026-11-20',
+    ]);
+
+    $this->actingAs($admin)
+        ->post(route('admin.piecework-assignments.cancel-quantity', $assignment), [
+            'quantity' => 2,
+            'cancellation_reason' => $cancellationReason,
+        ])->assertRedirect()
+        ->assertSessionHas('success', 'Jumlah target Borongan berhasil dibatalkan.');
+
+    $this->assertDatabaseHas('piecework_assignments', [
+        'id' => $assignment->id,
+        'cancelled_quantity' => 2,
+        'cancellation_reason' => $cancellationReason,
+        'cancelled_quantity_with_issue' => $expectedIssueQuantity,
+    ]);
+    $this->assertDatabaseCount('piecework_items', 0);
+    $this->get(route('admin.payroll.index', [
+        'period' => '2026-11',
+        'salary_type' => 'Borongan',
+    ]))->assertSeeText($employee->full_name)
+        ->assertSeeText('Rp 0');
+})->with([
+    'kesalahan input tidak menjadi masalah' => ['kesalahan_input', 0],
+    'karyawan tidak hadir' => ['tidak_hadir', 2],
+    'pengerjaan terlalu lama' => ['pengerjaan_lama', 2],
+]);
+
+it('rejects an unsupported piecework cancellation reason without changing the assignment', function () {
+    $admin = User::factory()->admin()->create();
+    $employee = Employee::factory()->create([
+        'business_unit' => User::UNIT_BALI,
+        'employee_type' => 'Borongan',
+    ]);
+    $assignment = PieceworkAssignment::create([
+        'employee_id' => $employee->id,
+        'assigned_by_id' => $admin->id,
+        'product_name' => 'Meja',
+        'target_quantity' => 2,
+        'unit_price' => 10000,
+        'target_deadline' => now()->addDays(2)->toDateString(),
+    ]);
+
+    $this->actingAs($admin)
+        ->post(route('admin.piecework-assignments.cancel-quantity', $assignment), [
+            'quantity' => 2,
+            'cancellation_reason' => 'alasan_tidak_dikenal',
+        ])->assertSessionHasErrors('cancellation_reason');
+
+    $this->assertDatabaseHas('piecework_assignments', [
+        'id' => $assignment->id,
+        'cancelled_quantity' => 0,
+        'cancelled_at' => null,
+    ]);
 });
 
 it('keeps partially completed and cancelled Borongan quantities open until the remaining work is completed', function () {
@@ -1020,11 +1430,13 @@ it('keeps partially completed and cancelled Borongan quantities open until the r
 
     $this->post(route('admin.piecework-assignments.cancel-quantity', $assignment), [
         'quantity' => 2,
+        'cancellation_reason' => 'pengerjaan_lama',
         'note' => 'Dua unit dibatalkan oleh pelanggan.',
     ])->assertRedirect();
     $this->assertDatabaseHas('piecework_assignments', [
         'id' => $assignment->id,
         'cancelled_quantity' => 2,
+        'cancellation_reason' => 'pengerjaan_lama',
         'cancellation_note' => 'Dua unit dibatalkan oleh pelanggan.',
         'cancelled_at' => null,
     ]);
@@ -1050,6 +1462,12 @@ it('keeps partially completed and cancelled Borongan quantities open until the r
         ->sum('line_total'))->toBe(60000.0);
     $this->get(route('admin.payroll.index', ['period' => '2026-11', 'salary_type' => 'Borongan']))
         ->assertSeeText('Rp 60.000');
+    $this->get(route('admin.performance.index', [
+        'month' => '2026-11',
+        'employee_type' => 'Borongan',
+    ]))
+        ->assertSeeText('75,0% produk selesai')
+        ->assertSeeText('6 / 8 produk');
 });
 
 it('allows Borongan completion without a note and prevents exceeding the remaining quantity', function () {
@@ -1070,6 +1488,7 @@ it('allows Borongan completion without a note and prevents exceeding the remaini
 
     $this->patch(route('admin.piecework-assignments.complete', $assignment), [
         'quantity' => 2,
+        'quality_result' => 'Kurang',
     ])->assertRedirect();
     $this->assertDatabaseHas('piecework_assignments', [
         'id' => $assignment->id,
@@ -1079,6 +1498,7 @@ it('allows Borongan completion without a note and prevents exceeding the remaini
     $this->assertDatabaseHas('piecework_items', [
         'piecework_assignment_id' => $assignment->id,
         'quantity' => 2,
+        'quality_result' => 'Kurang',
     ]);
 
     $this->patch(route('admin.piecework-assignments.complete', $assignment), [
@@ -1141,9 +1561,12 @@ it('records Factory production independently from attendance and pays only the p
     $orderItem = $order->items()->create([
         'product' => 'Independent Factory Product',
         'qty' => 5,
+        'qty_completed' => 5,
         'price' => 100,
+        'factory_sale_price' => 10000,
         'source' => 'Order',
         'status' => 'Produksi',
+        'factory_status' => 'Finishing',
         'factory_drawing_image' => 'orders/factory-drawings/independent.png',
     ]);
 
@@ -1154,21 +1577,23 @@ it('records Factory production independently from attendance and pays only the p
                 'order_item_id' => $orderItem->id,
                 'product_name' => 'Independent Factory Product',
                 'quantity' => 2,
+                'quality_result' => 'Kurang',
                 'unit_price' => '25,000',
                 'target_deadline' => '2026-11-30',
             ]],
         ])
         ->assertRedirect()
-        ->assertSessionHas('success', 'Hasil borongan berhasil dicatat tanpa mengubah absensi.');
+        ->assertSessionHas('success', 'Hasil finishing Borongan berhasil dicatat.');
 
     $this->assertDatabaseHas('piecework_items', [
         'employee_id' => $employee->id,
         'employee_attendance_id' => null,
         'order_item_id' => $orderItem->id,
         'quantity' => 2,
+        'quality_result' => 'Kurang',
         'line_total' => 50000,
     ]);
-    expect((int) $orderItem->fresh()->qty_completed)->toBe(2);
+    expect((int) $orderItem->fresh()->qty_completed)->toBe(5);
     $this->assertDatabaseCount('employee_attendances', 0);
 
     $this->travelTo('2026-11-16 12:30:00');
@@ -1186,7 +1611,7 @@ it('records Factory production independently from attendance and pays only the p
     ]);
 
     $this->get(route('admin.performance.index', ['month' => '2026-11']))
-        ->assertSeeText('Hasil borongan: Rp 50.000')
+        ->assertSeeText('Hasil borongan: Rp 50,000')
         ->assertSeeText('3,8% hadir');
 
     $this->get(route('admin.payroll.index', ['period' => '2026-11']))
@@ -1235,12 +1660,11 @@ it('does not count a PB borongan task as daily attendance', function () {
         'target_quantity' => 12,
         'unit_price' => '25,000',
         'target_deadline' => '2026-11-04',
-    ])->assertRedirect()
-        ->assertSessionHas('success', 'Tugas Borongan berhasil diperbarui.');
+    ])->assertSessionHasErrors('assignment');
 
     $this->assertDatabaseHas('piecework_assignments', [
         'id' => $assignment->id,
-        'product_name' => 'PB Packaging Edited',
+        'product_name' => 'PB Packaging',
         'completed_at' => null,
         'completed_by_id' => null,
     ]);
@@ -1252,14 +1676,14 @@ it('does not count a PB borongan task as daily attendance', function () {
         ->and($assignment->target_total)->toBe(300000.0);
     $this->get(route('admin.attendance.index', ['work_type' => 'Borongan']))
         ->assertSeeText('Harga per barang')
-        ->assertSeeText('Total target')
-        ->assertSeeText('Hari dari hari ini')
+        ->assertDontSeeText('Total target')
+        ->assertDontSeeText('Hari dari hari ini')
         ->assertSeeText('Deadline')
-        ->assertSee('data-deadline-date', false)
-        ->assertSee('data-deadline-days', false)
+        ->assertDontSee('data-deadline-date', false)
+        ->assertDontSee('data-deadline-days', false)
         ->assertDontSee('data-deadline-preview', false)
         ->assertSeeText('Baru')
-        ->assertSeeText('Simpan perubahan')
+        ->assertDontSeeText('Simpan perubahan')
         ->assertDontSeeText('Tugas borongan (opsional)')
         ->assertSee('piecework-dropdown-icon', false)
         ->assertSeeText('List Borongan')
@@ -1274,7 +1698,7 @@ it('does not count a PB borongan task as daily attendance', function () {
     $this->get(route('admin.attendance.index', ['work_type' => 'Borongan']))
         ->assertSeeText('PB Packaging')
         ->assertSeeText('Terlambat · perlu tindak lanjut')
-        ->assertSeeText('Catat jumlah selesai')
+        ->assertDontSeeText('Catat jumlah selesai')
         ->assertSeeText('Selesaikan tugas');
 
     $this->get(route('admin.payroll.index', ['period' => '2026-11']))

@@ -13,6 +13,14 @@ class Employee extends Model
 {
     use HasFactory;
 
+    public const INACTIVE_REASONS = [
+        'resigned' => 'Berhenti',
+        'dismissed' => 'Dipecat',
+        'data_change' => 'Perubahan Data',
+    ];
+
+    public const COUNTED_DEPARTURE_REASONS = ['resigned', 'dismissed'];
+
     protected $fillable = [
         'full_name',
         'photo_path',
@@ -27,6 +35,7 @@ class Employee extends Model
         'started_at',
         'status',
         'inactive_at',
+        'inactive_reason',
     ];
 
     protected $casts = [
@@ -34,8 +43,16 @@ class Employee extends Model
         'daily_wage' => 'decimal:2',
         'overtime_hourly_rate' => 'decimal:2',
         'started_at' => 'date',
+        'points_started_at' => 'datetime',
         'inactive_at' => 'date',
     ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (Employee $employee): void {
+            $employee->points_started_at ??= now();
+        });
+    }
 
     public function supportsWorkType(string $workType): bool
     {
@@ -51,6 +68,11 @@ class Employee extends Model
     public function attendances(): HasMany
     {
         return $this->hasMany(EmployeeAttendance::class);
+    }
+
+    public function departures(): HasMany
+    {
+        return $this->hasMany(EmployeeDeparture::class);
     }
 
     public function overtimeEntries(): HasMany
@@ -81,6 +103,12 @@ class Employee extends Model
     public function pieceworkItems(): HasMany
     {
         return $this->hasMany(PieceworkItem::class);
+    }
+
+    public function damageEvents(): HasMany
+    {
+        return $this->hasMany(EmployeeDamageEvent::class)
+            ->latest('occurred_at');
     }
 
     public function getMonthlyAttendancePercentageAttribute(): float

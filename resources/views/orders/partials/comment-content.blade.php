@@ -3,7 +3,7 @@
         {{ $comment->author?->name ?? 'Admin' }}
         · {{ $comment->business_unit === 'factory' ? 'Pilar Factory' : 'Pilar Bali' }}
     </strong>
-    <small>{{ $comment->created_at->copy()->setTimezone(auth()->user()->timezone())->format('d/m/Y H:i') }} {{ auth()->user()->timezoneLabel() }}</small>
+    <small>{{ $comment->created_at->copy()->setTimezone(auth()->user()->timezone())->format('M d Y H:i') }} {{ auth()->user()->timezoneLabel() }}</small>
 </div>
 @if(!$comment->retracted_at)
     <div class="order-comment-edit-actions">

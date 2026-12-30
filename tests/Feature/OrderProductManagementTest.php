@@ -5,6 +5,7 @@ use App\Models\FinishingAssignment;
 use App\Models\Guest;
 use App\Models\Order;
 use App\Models\OrderComment;
+use App\Models\PieceworkAssignment;
 use App\Models\Product;
 use App\Models\ProductStock;
 use App\Models\Subcontractor;
@@ -14,6 +15,98 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 
 uses(RefreshDatabase::class);
+
+test('order forms group product fields in the requested columns', function () {
+    $admin = User::factory()->admin()->create();
+    $order = Order::create([
+        'order_id' => 'ORDER-FORM-COLUMN-LAYOUT',
+        'guest_name' => 'Order Form Layout Guest',
+        'guest_source' => 'Lokal',
+        'order_type' => 'Bali',
+        'paid_amount' => 10000,
+        'total_order' => 10000,
+        'status' => 'None',
+    ]);
+    $order->items()->create([
+        'product' => 'Order Form Layout Chair',
+        'qty' => 1,
+        'price' => 10000,
+        'source' => 'Order',
+        'status' => 'None',
+        'factory_status' => 'None',
+    ]);
+
+    $this->actingAs($admin)
+        ->get(route('orders.create'))
+        ->assertSeeInOrder([
+            '<th>Produk</th>',
+            '<th>Kategori</th>',
+            '<th>Ukuran / Warna</th>',
+            '<th>Harga / Qty</th>',
+            '<th>Sumber</th>',
+            '<th>Status</th>',
+            '<th>Gambar</th>',
+            '<th>Aksi</th>',
+        ], false)
+        ->assertSeeInOrder([
+            'name="items[${productIndex}][product]"',
+            'name="items[${productIndex}][sku]"',
+            'name="items[${productIndex}][dimensions]"',
+            'name="items[${productIndex}][color]"',
+            'name="items[${productIndex}][price]"',
+            'name="items[${productIndex}][qty]"',
+        ], false)
+        ->assertSee('data-clear-zero-on-focus', false)
+        ->assertDontSee('name="items[${productIndex}][status_images][]"', false)
+        ->assertSeeText('Foto dapat ditambahkan setelah order disimpan melalui detail order.')
+        ->assertSee('placeholder="Nama produk"', false)
+        ->assertSee('placeholder="Kategori"', false)
+        ->assertSee('placeholder="Warna"', false)
+        ->assertSee('order-category-add-button', false)
+        ->assertDontSee('order-edit-status-upload', false);
+
+    $this->get(route('orders.edit', $order))
+        ->assertSeeInOrder([
+            '<th>Produk</th>',
+            '<th>Kategori</th>',
+            '<th>Ukuran / Warna</th>',
+            '<th>Harga / Qty</th>',
+            '<th>Sumber</th>',
+            '<th>Status</th>',
+            '<th>Gambar</th>',
+            '<th>Aksi</th>',
+        ], false)
+        ->assertSeeInOrder([
+            'name="items[0][product]"',
+            'name="items[0][sku]"',
+            'name="items[0][dimensions]"',
+            'name="items[0][color]"',
+            'name="items[0][price]"',
+            'name="items[0][qty]"',
+        ], false)
+        ->assertSee('name="items[${productIndex}][status_images][]"', false)
+        ->assertSee('Maks. 10 Foto')
+        ->assertSee('placeholder="Nama produk"', false)
+        ->assertSee('placeholder="Kategori"', false)
+        ->assertSee('placeholder="Warna"', false)
+        ->assertSee('order-category-add-button', false)
+        ->assertSee('order-form-image-cell', false)
+        ->assertSee('Choose File')
+        ->assertSee('Maks. 10 Foto');
+});
+
+test('order forms keep the price blank for catalog products without a price', function () {
+    $admin = User::factory()->admin()->create();
+    Product::factory()->create([
+        'name' => 'Product Without Catalog Price',
+        'price' => null,
+    ]);
+
+    $this->actingAs($admin)
+        ->get(route('orders.create'))
+        ->assertSee('"name":"Product Without Catalog Price"', false)
+        ->assertSee('"price":null', false);
+});
 
 function stockProductImage(string $filename): UploadedFile
 {
@@ -40,7 +133,7 @@ test('Factory users cannot bypass production workflow through legacy status endp
         'price' => 10000,
         'source' => 'Order',
         'status' => 'Produksi',
-        'factory_status' => 'None',
+        'factory_status' => 'Produksi',
     ]);
 
     $this->actingAs($factoryAdmin)
@@ -56,7 +149,7 @@ test('Factory users cannot bypass production workflow through legacy status endp
         'items' => [
             $item->id => ['status' => 'Produksi', 'qty_completed' => 2],
         ],
-    ])->assertSessionHasErrors("items.{$item->id}.status");
+    ])->assertSessionHasErrors("items.{$item->id}.qty_completed");
 
     $this->assertDatabaseHas('orders', [
         'id' => $order->id,
@@ -65,7 +158,7 @@ test('Factory users cannot bypass production workflow through legacy status endp
     $this->assertDatabaseHas('order_items', [
         'id' => $item->id,
         'status' => 'Produksi',
-        'factory_status' => 'None',
+        'factory_status' => 'Produksi',
         'qty_completed' => 0,
     ]);
 });
@@ -78,6 +171,8 @@ test('order detail requires a new status photo and saves it without replacing th
         'order_id' => 'STATUS-PHOTO-ORDER',
         'guest_id' => $guest->id,
         'guest_name' => $guest->name,
+        'total_order' => 10000,
+        'paid_amount' => 1000,
         'status' => 'None',
     ]);
     $catalogProduct = Product::factory()->create([
@@ -125,18 +220,52 @@ test('order detail requires a new status photo and saves it without replacing th
     foreach ($item->fresh()->status_evidence_images as $statusImage) {
         Storage::disk('public')->assertExists($statusImage);
     }
-    $this->get(route('orders.show', $order))
-        ->assertSee('alt="Foto produk Status Photo Chair"', false)
-        ->assertSee('alt="Foto order Status Photo Chair"', false);
-    $this->get(route('orders.edit', $order))
-        ->assertDontSee('alt="Foto produk Status Photo Chair"', false)
+    $this->actingAs($salesAdmin)
+        ->get(route('orders.edit', $order))
         ->assertDontSee('alt="Foto order Status Photo Chair"', false)
-        ->assertSee('alt="Mockup Status Photo Chair"', false)
-        ->assertDontSee(asset('storage/orders/products/product.jpg'), false)
+        ->assertSee('alt="Foto produk Status Photo Chair"', false)
+        ->assertSee('alt="Foto PB 1 Status Photo Chair"', false)
+        ->assertSee('alt="Gambar 1 · Mockup PB Status Photo Chair"', false)
+        ->assertSee(asset('storage/orders/products/product.jpg'), false)
         ->assertSee('aria-label="Hapus foto PB 1 Status Photo Chair"', false);
 });
 
-test('product queue requires a photo before moving a product to distribution', function () {
+test('owner in factory context sees PB and PF prices together on order details', function () {
+    $owner = User::factory()->owner()->create();
+    $guest = Guest::create(['name' => 'Factory Price Summary Guest']);
+    $order = Order::create([
+        'order_id' => 'FACTORY-PRICE-SUMMARY',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'total_order' => 20000,
+        'status' => 'Proses Produksi',
+    ]);
+    $order->items()->create([
+        'product' => 'Factory Price Summary Chair',
+        'qty' => 2,
+        'price' => 10000,
+        'factory_sale_price' => 12000,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+        'factory_drawing_image' => 'orders/factory-drawings/summary.png',
+    ]);
+
+    $this->actingAs($owner)
+        ->withSession(['active_business_unit' => User::UNIT_FACTORY])
+        ->get(route('orders.show', $order))
+        ->assertOk()
+        ->assertSee('Harga PB /pcs')
+        ->assertSee('Total PB')
+        ->assertSee('Harga PF /pcs')
+        ->assertSee('Total PF')
+        ->assertSeeText('Rp 10,000')
+        ->assertSeeText('Rp 20,000')
+        ->assertSeeText('Rp 12.000')
+        ->assertSeeText('Rp 24.000');
+});
+
+test('factory sale price can be saved before a required work drawing', function () {
     Storage::fake('public');
     $factoryAdmin = User::factory()->factoryAdmin()->create();
     $guest = Guest::create(['name' => 'Queue Status Photo Guest']);
@@ -152,7 +281,7 @@ test('product queue requires a photo before moving a product to distribution', f
         'price' => 10000,
         'source' => 'Order',
         'status' => 'Produksi',
-        'factory_status' => 'Produksi',
+        'factory_status' => 'None',
     ]);
 
     $this->actingAs($factoryAdmin)
@@ -160,10 +289,15 @@ test('product queue requires a photo before moving a product to distribution', f
         ->patch(route('order-products.factory-drawing.update', $item), [
             'factory_sale_price' => '10,000',
         ])
-        ->assertSessionHasErrors('factory_drawing_image');
+        ->assertRedirect(route('order-products.index'));
 
-    expect($item->fresh()->factory_drawing_image)->toBeNull();
-    $this->assertDatabaseCount('order_events', 0);
+    expect($item->fresh()->factory_drawing_image)->toBeNull()
+        ->and($item->fresh()->factory_status)->toBe('None')
+        ->and((float) $item->fresh()->factory_sale_price)->toBe(10000.0);
+    $this->assertDatabaseHas('order_events', [
+        'order_id' => $order->id,
+        'type' => 'factory_sale_price_updated',
+    ]);
 });
 
 test('production update stores multiple status evidence photos', function () {
@@ -177,7 +311,7 @@ test('production update stores multiple status evidence photos', function () {
             'guest_source' => 'Website',
             'order_type' => 'Bali',
             'status' => 'None',
-            'paid_amount' => '0',
+            'paid_amount' => '2,000',
             'items' => [[
                 'product' => 'Multiple Status Photos Chair',
                 'dimensions' => '100x50x40',
@@ -197,7 +331,7 @@ test('production update stores multiple status evidence photos', function () {
         ->patch(route('orders.production.update', $order), [
             'items' => [[
                 'id' => $item->id,
-                'status' => 'None',
+                'status' => 'Produksi',
                 'status_images' => [
                     UploadedFile::fake()->create('status-one.jpg', 100, 'image/jpeg'),
                     UploadedFile::fake()->create('status-two.jpg', 100, 'image/jpeg'),
@@ -214,7 +348,7 @@ test('production update stores multiple status evidence photos', function () {
     }
 });
 
-test('new products added to an order must be saved as New before mockup upload', function () {
+test('new products added to an order can upload mockups before they are saved', function () {
     Storage::fake('public');
     $admin = User::factory()->admin()->create();
     $guest = Guest::create(['name' => 'New Order Item Guest']);
@@ -239,9 +373,14 @@ test('new products added to an order must be saved as New before mockup upload',
     $this->actingAs($admin)
         ->get(route('orders.edit', $order))
         ->assertSee('name="items[${productIndex}][source]"', false)
+        ->assertSee('name="items[${productIndex}][sku]"', false)
+        ->assertSee('class="order-product-sku-input"', false)
         ->assertSee('<option value="Stock">Stock</option>', false)
         ->assertSee('name="items[${productIndex}][status]" value="None"', false)
-        ->assertDontSee('name="items[${productIndex}][status_images][]"', false);
+        ->assertSee('name="items[${productIndex}][status_images][]"', false)
+        ->assertSee('multiple', false)
+        ->assertSee('Choose File')
+        ->assertSee('Maks. 10 Foto');
 
     $existingProduct = [
         'id' => $existingItem->id,
@@ -281,17 +420,16 @@ test('new products added to an order must be saved as New before mockup upload',
     $this->assertDatabaseCount('order_items', 1);
 
     $newProduct['status'] = 'None';
-    unset($newProduct['status_images']);
     $this->put(route('orders.update', $order), $payload + [
         'items' => [$existingProduct, $newProduct],
     ])->assertRedirect(route('orders.index'));
 
     $savedItem = $order->items()->where('product', 'New Chair')->firstOrFail();
-    expect($savedItem->status)->toBe('None')
-        ->and($savedItem->factory_status)->toBe('None')
+    expect($savedItem->status)->toBe('Produksi')
         ->and($savedItem->dimensions)->toBe('10x10x10')
         ->and($savedItem->product_id)->not->toBeNull()
-        ->and($savedItem->status_evidence_images)->toBeEmpty();
+        ->and($savedItem->status_evidence_images)->toHaveCount(1);
+    Storage::disk('public')->assertExists($savedItem->status_evidence_images[0]);
 
     $this->get(route('orders.edit', $order))
         ->assertSee('value="10x10x10"', false);
@@ -301,6 +439,64 @@ test('new products added to an order must be saved as New before mockup upload',
         'name' => 'New Chair',
         'dimensions' => '10x10x10',
     ]);
+});
+
+test('new order photos can be added from the order detail page', function () {
+    Storage::fake('public');
+    $admin = User::factory()->admin()->create();
+
+    $this->actingAs($admin)
+        ->post(route('orders.store'), [
+            'order_id' => 'NEW-ORDER-WITH-MOCKUP',
+            'guest_name' => 'New Order Mockup Guest',
+            'guest_source' => 'Website',
+            'order_type' => 'Bali',
+            'paid_amount' => 0,
+            'items' => [[
+                'product' => 'New Order Mockup Chair',
+                'dimensions' => '100x50x40',
+                'qty' => 1,
+                'price' => 10000,
+                'source' => 'Order',
+                'status' => 'None',
+            ]],
+        ])
+        ->assertRedirect(route('orders.index'));
+
+    $order = Order::query()->where('order_id', 'NEW-ORDER-WITH-MOCKUP')->firstOrFail();
+    $item = $order->items()->firstOrFail();
+    expect($item->status)->toBe('None')
+        ->and($item->status_evidence_images)->toBe([]);
+
+    $this->put(route('orders.update', $order), [
+        'order_id' => $order->order_id,
+        'guest_name' => $order->guest_name,
+        'guest_source' => $order->guest_source,
+        'order_type' => $order->order_type,
+        'paid_amount' => 0,
+        'items' => [[
+            'id' => $item->id,
+            'product' => $item->product,
+            'product_id' => $item->product_id,
+            'dimensions' => $item->dimensions,
+            'qty' => $item->qty,
+            'price' => $item->price,
+            'source' => $item->source,
+            'status' => 'None',
+            'status_images' => [
+                UploadedFile::fake()->create('order-mockup-one.jpg', 100, 'image/jpeg'),
+                UploadedFile::fake()->create('order-mockup-two.jpg', 100, 'image/jpeg'),
+            ],
+        ]],
+    ])->assertRedirect(route('orders.index'));
+
+    $item = $item->fresh();
+    expect($item->status)->toBe('Produksi')
+        ->and($item->factory_status)->toBe('None')
+        ->and($item->status_evidence_images)->toHaveCount(2);
+    foreach ($item->status_evidence_images as $statusImage) {
+        Storage::disk('public')->assertExists($statusImage);
+    }
 });
 
 test('Factory product queue requires the second work drawing uploaded from order details', function () {
@@ -326,14 +522,15 @@ test('Factory product queue requires the second work drawing uploaded from order
 
     $this->actingAs($factoryAdmin)
         ->get(route('order-products.index'))
-        ->assertSeeText('Dining Chair')
-        ->assertSeeText('New')
-        ->assertSeeText('Unggah gambar kerja tukang');
+        ->assertDontSeeText('Dining Chair')
+        ->assertDontSeeText('New')
+        ->assertDontSeeText('Unggah gambar kerja')
+        ->assertDontSeeText('Lihat gambar kerja');
 
     $this->get(route('orders.show', $order))
         ->assertSeeText('New')
-        ->assertSeeText('Unggah gambar kerja PF')
-        ->assertSee('name="factory_drawing_image"', false)
+        ->assertSeeText('Pilih foto')
+        ->assertSee('name="factory_drawing_images[]"', false)
         ->assertSee('name="factory_sale_price"', false);
 
     $this->from(route('orders.show', $order))
@@ -345,8 +542,298 @@ test('Factory product queue requires the second work drawing uploaded from order
 
     $this->get(route('order-products.index'))
         ->assertSeeText('Dining Chair')
-        ->assertSeeText('Lihat gambar kerja')
-        ->assertDontSee('id="update-order-product-'.$item->id.'"', false);
+        ->assertSeeText('Save')
+        ->assertDontSeeText('Lihat gambar kerja')
+        ->assertDontSeeText('Ganti gambar kerja')
+        ->assertDontSeeText('Harga jual ke PB:')
+        ->assertDontSeeText('Total harga PF:')
+        ->assertSee('id="update-order-product-'.$item->id.'"', false);
+
+    $this->get(route('orders.show', $order))
+        ->assertSeeText('Tambah foto');
+});
+
+test('Factory product queue assigns Tukang to the remaining production quantity with PF drawing and price', function () {
+    $this->travelTo('2026-11-16 08:15:00');
+    $factoryAdmin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['orders', 'order_products'],
+    ]);
+    $employee = Employee::factory()->create([
+        'full_name' => 'Factory Tukang Assignment Worker',
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Tukang',
+    ]);
+    $guest = Guest::create(['name' => 'Tukang Assignment Guest']);
+    $order = Order::create([
+        'order_id' => 'TUKANG-ASSIGNMENT-ORDER',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'total_order' => 10000,
+        'factory_deadline' => '2026-11-23',
+        'status' => 'Proses Produksi',
+    ]);
+    $readyItem = $order->items()->create([
+        'product' => 'Tukang Ready Chair',
+        'qty' => 4,
+        'price' => 2500,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Siap Produksi',
+        'factory_drawing_image' => 'orders/factory-drawings/tukang-ready.png',
+        'factory_sale_price' => 25000,
+    ]);
+    $order->items()->create([
+        'product' => 'Tukang New Chair',
+        'qty' => 4,
+        'price' => 2500,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'None',
+        'factory_drawing_image' => 'orders/factory-drawings/tukang-new.png',
+        'factory_sale_price' => 5000,
+    ]);
+    $order->items()->create([
+        'product' => 'Tukang Missing Drawing Chair',
+        'qty' => 4,
+        'price' => 2500,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Siap Produksi',
+        'factory_sale_price' => 5000,
+    ]);
+    $order->items()->create([
+        'product' => 'Tukang Missing Price Chair',
+        'qty' => 4,
+        'price' => 2500,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Siap Produksi',
+        'factory_drawing_image' => 'orders/factory-drawings/tukang-no-price.png',
+    ]);
+    $startedItem = $order->items()->create([
+        'product' => 'Tukang Started Chair',
+        'qty' => 4,
+        'qty_completed' => 1,
+        'price' => 2500,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+        'factory_drawing_image' => 'orders/factory-drawings/tukang-started.png',
+        'factory_sale_price' => 25000,
+    ]);
+
+    $response = $this->actingAs($factoryAdmin)
+        ->get(route('order-products.index'));
+
+    $response
+        ->assertSeeText('Tukang Ready Chair')
+        ->assertSeeText('Tukang Started Chair')
+        ->assertDontSeeText('Tukang New Chair')
+        ->assertDontSeeText('Tukang Missing Drawing Chair')
+        ->assertDontSeeText('Tukang Missing Price Chair')
+        ->assertDontSeeText('Sedang Dikerjakan')
+        ->assertDontSeeText('Belum Dikerjakan')
+        ->assertSeeText('Tugaskan Tukang')
+        ->assertSeeText('Tarif Tukang per unit');
+    expect(substr_count($response->getContent(), 'Tugaskan Tukang'))->toBe(2);
+
+    $this->from(route('order-products.index'))
+        ->post(route('order-items.piecework-assignments.store', $readyItem), [
+            'employee_id' => $employee->id,
+            'target_quantity' => 2,
+            'unit_price' => '25,000',
+            'target_deadline' => '2026-11-23',
+        ])
+        ->assertRedirect(route('order-products.index'))
+        ->assertSessionHasNoErrors();
+
+    $this->assertDatabaseHas('piecework_assignments', [
+        'order_item_id' => $readyItem->id,
+        'employee_id' => $employee->id,
+        'target_quantity' => 2,
+        'unit_price' => 25000,
+        'target_deadline' => '2026-11-23 00:00:00',
+    ]);
+    expect($readyItem->fresh()->status)->toBe('Produksi')
+        ->and($readyItem->fresh()->factory_status)->toBe('Produksi')
+        ->and($order->fresh()->status)->toBe('Produksi');
+    expect(PieceworkAssignment::query()->count())->toBe(1);
+
+    $this->from(route('order-products.index'))
+        ->post(route('order-items.piecework-assignments.store', $startedItem), [
+            'employee_id' => $employee->id,
+            'target_quantity' => 1,
+            'unit_price' => 25000,
+            'target_deadline' => '2026-11-23',
+        ])
+        ->assertRedirect(route('order-products.index'));
+    $this->assertDatabaseHas('piecework_assignments', [
+        'order_item_id' => $startedItem->id,
+        'employee_id' => $employee->id,
+        'target_quantity' => 1,
+    ]);
+    expect(PieceworkAssignment::query()->count())->toBe(2);
+});
+
+test('Factory queue assigns Borongan finishing and records output against the assignment', function () {
+    $this->travelTo('2026-11-16 08:15:00');
+    $factoryAdmin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['attendance', 'order_products'],
+    ]);
+    $employee = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Borongan',
+    ]);
+    $dailyEmployee = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Harian',
+    ]);
+    $guest = Guest::create(['name' => 'Borongan Assignment Guest']);
+    $order = Order::create([
+        'order_id' => 'BORONGAN-ASSIGNMENT-ORDER',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'status' => 'Proses Produksi',
+    ]);
+    $item = $order->items()->create([
+        'product' => 'Borongan Finishing Chair',
+        'qty' => 10,
+        'qty_completed' => 5,
+        'price' => 10000,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+        'factory_drawing_image' => 'orders/factory-drawings/borongan-assignment.png',
+        'factory_sale_price' => 20000,
+    ]);
+
+    $this->actingAs($factoryAdmin)
+        ->get(route('order-products.index'))
+        ->assertSeeText('Produksi: 5/10')
+        ->assertSeeText('Finishing: 0/5')
+        ->assertSeeText('Tugaskan Borongan');
+
+    $this->post(route('order-items.piecework-assignments.store', $item), [
+        'employee_id' => $employee->id,
+        'work_type' => 'Borongan',
+        'target_quantity' => 5,
+        'unit_price' => '25,000',
+        'target_deadline' => '2026-11-20',
+    ])->assertRedirect(route('order-products.index'));
+
+    $assignment = PieceworkAssignment::query()->firstOrFail();
+    $attendanceResponse = $this->get(route('admin.attendance.index', [
+        'work_type' => 'Borongan',
+        'employee_id' => $employee->id,
+    ]));
+    $attendanceResponse
+        ->assertSeeText('List Finishing Borongan (1)')
+        ->assertDontSeeText('Tugas aktif')
+        ->assertDontSeeText('tanpa penugasan');
+    expect(preg_match(
+        '/<td>\s*<a\b[^>]*>\s*<strong>'.preg_quote($employee->full_name, '/').'<\/strong>\s*<\/a>(?:(?!<\/td>).)*List Finishing Borongan/s',
+        $attendanceResponse->getContent(),
+    ))->toBe(1);
+
+    $this->post(route('admin.employees.piecework-production.store', $employee), [
+        'piecework_items' => [[
+            'assignment_id' => $assignment->id,
+            'order_id' => $order->id,
+            'order_item_id' => $item->id,
+            'product_name' => $item->product,
+            'quantity' => 2,
+            'unit_price' => '1',
+            'target_deadline' => '2026-11-20',
+        ]],
+    ])->assertRedirect(route('admin.attendance.index', ['work_type' => 'Borongan']));
+
+    $this->assertDatabaseHas('piecework_items', [
+        'piecework_assignment_id' => $assignment->id,
+        'order_item_id' => $item->id,
+        'quantity' => 2,
+        'unit_price' => 25000,
+        'line_total' => 50000,
+    ]);
+    expect((int) $item->fresh()->borongan_finished_quantity)->toBe(2);
+
+    $this->get(route('order-products.index'))
+        ->assertSeeText('Finishing: 2/5')
+        ->assertSeeText('Tugaskan Harian')
+        ->assertSeeText('Jumlah setel');
+
+    $this->get(route('admin.attendance.index', [
+        'work_type' => 'Harian',
+        'employee_id' => $dailyEmployee->id,
+    ]))
+        ->assertSeeText('Borongan Finishing Chair · Finishing (2 unit)')
+        ->assertDontSeeText('Rusak / Service')
+        ->assertDontSeeText('rusak 0');
+
+    $this->post(route('admin.finishing-assignments.store'), [
+        'employee_id' => $dailyEmployee->id,
+        'order_item_id' => $item->id,
+        'target_quantity' => 2,
+        'is_rework' => 0,
+    ])->assertRedirect();
+
+    $attendanceResponse = $this->get(route('admin.attendance.index', [
+        'work_type' => 'Harian',
+        'employee_id' => $dailyEmployee->id,
+    ]))->assertSeeText('List Setel (1)');
+    expect(preg_match(
+        '/<td>\s*<a\b[^>]*>\s*<strong>'.preg_quote($dailyEmployee->full_name, '/').'<\/strong>\s*<\/a>(?:(?!<\/td>).)*List Setel/s',
+        $attendanceResponse->getContent(),
+    ))->toBe(1);
+});
+
+test('SPK remains in production while another product is still awaiting production', function () {
+    $factoryAdmin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['attendance', 'order_products'],
+    ]);
+    $dailyEmployee = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Harian',
+    ]);
+    $guest = Guest::create(['name' => 'Finishing Stage Guest']);
+    $order = Order::create([
+        'order_id' => 'FINISHING-STAGE-ORDER',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'status' => 'Proses Produksi',
+    ]);
+    $finishedProductionItem = $order->items()->create([
+        'product' => 'Finished Production Chair',
+        'qty' => 3,
+        'qty_completed' => 3,
+        'borongan_finished_quantity' => 3,
+        'price' => 10000,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+        'factory_drawing_image' => 'orders/factory-drawings/finishing-stage.png',
+    ]);
+    $pendingProductionItem = $order->items()->create([
+        'product' => 'Pending Production Table',
+        'qty' => 1,
+        'price' => 10000,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Siap Produksi',
+    ]);
+
+    $this->actingAs($factoryAdmin)
+        ->post(route('admin.finishing-assignments.store'), [
+            'employee_id' => $dailyEmployee->id,
+            'order_item_id' => $finishedProductionItem->id,
+            'target_quantity' => 1,
+            'is_rework' => 0,
+        ])
+        ->assertRedirect();
+
+    expect($finishedProductionItem->fresh()->factory_status)->toBe('Finishing')
+        ->and($finishedProductionItem->fresh()->status)->toBe('Finishing')
+        ->and($pendingProductionItem->fresh()->factory_status)->toBe('Siap Produksi')
+        ->and($order->fresh()->status)->toBe('Proses Produksi');
 });
 
 test('Factory work queue includes production and packing but excludes Bali-only transit items', function () {
@@ -366,6 +853,7 @@ test('Factory work queue includes production and packing but excludes Bali-only 
         'source' => 'Order',
         'status' => 'Produksi',
         'factory_status' => 'Produksi',
+        'factory_sale_price' => 10000,
         'factory_drawing_image' => 'orders/factory-drawings/active.png',
     ]);
     $order->items()->create([
@@ -401,7 +889,168 @@ test('Factory work queue includes production and packing but excludes Bali-only 
         ->assertDontSeeText('Active Factory Product');
 });
 
-test('Stock products bypass Factory and enter the PB queue for readiness checks', function () {
+test('factory queue shows finishing availability only when units are ready', function () {
+    $factoryAdmin = User::factory()->factoryAdmin()->create();
+    $guest = Guest::create(['name' => 'Finishing Availability Guest']);
+    $order = Order::create([
+        'order_id' => 'FINISHING-AVAILABILITY-ORDER',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'status' => 'Proses Produksi',
+    ]);
+    $item = $order->items()->create([
+        'product' => 'Finishing Availability Chair',
+        'qty' => 10,
+        'qty_completed' => 5,
+        'price' => 10000,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+        'factory_sale_price' => 10000,
+        'factory_drawing_image' => 'orders/factory-drawings/finishing-availability.png',
+        'factory_sale_price' => 20000,
+        'borongan_finished_quantity' => 0,
+    ]);
+    $order->items()->create([
+        'product' => 'Not Yet Produced Chair',
+        'qty' => 10,
+        'price' => 10000,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+        'factory_drawing_image' => 'orders/factory-drawings/not-produced.png',
+        'factory_sale_price' => 20000,
+    ]);
+
+    $this->actingAs($factoryAdmin)
+        ->get(route('order-products.index'))
+        ->assertSeeText('Produksi: 5/10')
+        ->assertSeeText('Finishing: 0/5')
+        ->assertDontSeeText('Finishing tersedia:')
+        ->assertDontSeeText('Setel:');
+
+    $item->update(['borongan_finished_quantity' => 1]);
+    $this->get(route('order-products.index'))
+        ->assertSeeText('Produksi: 5/10')
+        ->assertSeeText('Finishing: 1/5')
+        ->assertSeeText('Setel: 0/1');
+
+    $item->update([
+        'factory_status' => 'Finishing',
+        'borongan_finished_quantity' => 0,
+    ]);
+    $this->get(route('order-products.index'))
+        ->assertSeeText('Finishing: 0/5')
+        ->assertDontSeeText('Setel:');
+
+    $item->update(['borongan_finished_quantity' => 1]);
+    $this->get(route('order-products.index'))
+        ->assertSeeText('Setel: 0/1');
+
+    $item->update(['packed_quantity' => 1]);
+    $this->get(route('order-products.index'))
+        ->assertSeeText('Setel: 1/1');
+});
+
+test('hides Tukang, Borongan, and Harian assignment buttons when each stage has no remaining work', function () {
+    $factoryAdmin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['order_products', 'attendance', 'subcontractors'],
+    ]);
+    foreach (['Tukang', 'Borongan', 'Harian'] as $employeeType) {
+        Employee::factory()->create([
+            'business_unit' => User::UNIT_FACTORY,
+            'employee_type' => $employeeType,
+        ]);
+    }
+
+    $guest = Guest::create(['name' => 'No Remaining Work Guest']);
+    $order = Order::create([
+        'order_id' => 'NO-REMAINING-WORK-ORDER',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'status' => 'Proses Produksi',
+    ]);
+    $order->items()->create([
+        'product' => 'No Remaining Work Chair',
+        'qty' => 1,
+        'qty_completed' => 1,
+        'packed_quantity' => 1,
+        'borongan_finished_quantity' => 1,
+        'price' => 10000,
+        'factory_sale_price' => 10000,
+        'factory_drawing_image' => 'orders/factory-drawings/no-remaining-work.png',
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+    ]);
+
+    $this->actingAs($factoryAdmin)
+        ->get(route('order-products.index'))
+        ->assertSeeText('Produksi: 1/1')
+        ->assertSeeText('Finishing: 1/1')
+        ->assertSeeText('Setel: 1/1')
+        ->assertDontSeeText('Tugaskan Tukang')
+        ->assertDontSeeText('Tugaskan Borongan')
+        ->assertDontSeeText('Tugaskan Harian');
+});
+
+test('shows Borongan assignment for remaining finishing work after the factory deadline', function () {
+    $this->travelTo('2026-12-29 10:00:00');
+    $factoryAdmin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['attendance', 'order_products'],
+    ]);
+    $borongan = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Borongan',
+    ]);
+    $tukang = Employee::factory()->create([
+        'full_name' => 'Basuki',
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Tukang',
+    ]);
+    $guest = Guest::create(['name' => 'Late Factory Deadline Guest']);
+    $order = Order::create([
+        'order_id' => 'LATE-FACTORY-DEADLINE-ORDER',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'deadline' => '2026-12-30',
+        'factory_deadline' => '2026-12-28',
+        'factory_started_at' => '2026-12-20 08:00:00',
+        'status' => 'Proses Produksi',
+    ]);
+    $item = $order->items()->create([
+        'product' => 'Kursi nanas',
+        'qty' => 10,
+        'qty_completed' => 10,
+        'borongan_finished_quantity' => 1,
+        'price' => 10000,
+        'factory_sale_price' => 20000,
+        'factory_drawing_image' => 'orders/factory-drawings/kursi-nanas.png',
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'Finishing',
+    ]);
+    PieceworkAssignment::create([
+        'employee_id' => $tukang->id,
+        'order_item_id' => $item->id,
+        'assigned_by_id' => $factoryAdmin->id,
+        'product_name' => $item->product,
+        'target_quantity' => 1,
+        'unit_price' => 1000,
+        'target_deadline' => '2026-12-30',
+    ]);
+
+    $this->actingAs($factoryAdmin)
+        ->get(route('order-products.index'))
+        ->assertSeeText('Tugaskan Borongan')
+        ->assertSeeText($borongan->full_name)
+        ->assertSee('data-order-deadline-warning', false)
+        ->assertSee('value="2026-12-29"', false)
+        ->assertDontSee('max="2026-12-28"', false)
+        ->assertSee('<small class="employee-assignment-quantity">1 unit</small>', false);
+});
+
+test('Stock requests require PF confirmation before entering the PB readiness queue', function () {
     $salesAdmin = User::factory()->admin()->create();
     $factoryAdmin = User::factory()->factoryAdmin()->create();
     $product = Product::factory()->create([
@@ -429,6 +1078,7 @@ test('Stock products bypass Factory and enter the PB queue for readiness checks'
                 'qty' => 2,
                 'price' => 10000,
                 'source' => 'Stock',
+                'stock_stage' => ProductStock::STAGE_FINISHED,
             ]],
         ])
         ->assertRedirect(route('orders.index'));
@@ -438,10 +1088,27 @@ test('Stock products bypass Factory and enter the PB queue for readiness checks'
         ->firstOrFail();
     $item = $order->items()->firstOrFail();
 
-    expect($item->status)->toBe('Distribusi')
+    expect($item->status)->toBe('None')
         ->and($item->factory_status)->toBe('None');
 
-    $this->get(route('order-products.index'))
+    $this->actingAs($factoryAdmin)
+        ->get(route('order-products.index'))
+        ->assertSeeText('Menunggu konfirmasi stok fisik')
+        ->assertSee('name="available_quantity"', false);
+
+    $this->actingAs($factoryAdmin)
+        ->patch(route('order-items.stock-review.factory', $item), [
+            'action' => 'confirm',
+            'available_quantity' => 2,
+        ])
+        ->assertRedirect();
+
+    expect($item->fresh()->status)->toBe('Distribusi')
+        ->and($item->fresh()->stock_review_status)->toBe('approved')
+        ->and($item->fresh()->factory_status)->toBe('None');
+
+    $this->actingAs($salesAdmin)
+        ->get(route('order-products.index'))
         ->assertSeeText('Stock Dining Chair')
         ->assertSee('data-stock-quality-result="Bagus"', false)
         ->assertSee('data-stock-quality-result="Rusak"', false)
@@ -453,7 +1120,7 @@ test('Stock products bypass Factory and enter the PB queue for readiness checks'
         ->assertDontSee('name="items['.$item->id.'][status]"', false)
         ->assertDontSee('name="items['.$item->id.'][status_images][]"', false)
         ->assertDontSee('id="update-order-product-'.$item->id.'"', false)
-        ->assertDontSeeText('Subkontraktor');
+        ->assertDontSeeText('Subcon');
 
     $this->actingAs($factoryAdmin)
         ->get(route('order-products.index'))
@@ -538,7 +1205,7 @@ test('damaged and short QC results require photo evidence and save it to the ord
         'product' => 'QC Photo Chair',
         'qty' => 3,
         'qty_completed' => 3,
-        'packed_quantity' => 3,
+        'factory_shipped_quantity' => 3,
         'price' => 10000,
         'source' => 'Order',
         'status' => 'Dalam Perjalanan',
@@ -581,7 +1248,7 @@ test('damaged and short QC results require photo evidence and save it to the ord
         'product' => 'Good QC Photo Chair',
         'qty' => 1,
         'qty_completed' => 1,
-        'packed_quantity' => 1,
+        'factory_shipped_quantity' => 1,
         'price' => 10000,
         'source' => 'Order',
         'status' => 'Dalam Perjalanan',
@@ -756,14 +1423,17 @@ test('damaged Stock products enter PF Service and are assigned to Harian without
         ->get(route('order-products.index'))
         ->assertSeeText('Stock Damaged Chair')
         ->assertSeeText('Service')
-        ->assertSeeText('Gambar PF (opsional untuk Service)');
+        ->assertDontSeeText('Gambar PF')
+        ->assertDontSeeText('Simpan gambar PF');
     $this->get(route('admin.attendance.index', ['work_type' => 'Harian']))
         ->assertSeeText('Stock Damaged Chair')
-        ->assertSeeText('Service 2 unit');
+        ->assertSeeText('Rusak / Service (2 unit)')
+        ->assertDontSeeText('Setel baru');
 
     $this->actingAs($factoryAdmin)
         ->post(route('order-items.piecework-assignments.store', $item), [
             'employee_id' => $pieceworkEmployee->id,
+            'work_type' => 'Borongan',
             'target_quantity' => 1,
             'unit_price' => '25,000',
             'target_deadline' => now()->addDay()->toDateString(),
@@ -849,7 +1519,8 @@ test('severe Stock damage enters Factory production without local Service', func
         ->get(route('order-products.index'))
         ->assertSeeText('Severely Damaged Chair')
         ->assertSeeText('Service')
-        ->assertSeeText('Gambar PF (opsional untuk Service)');
+        ->assertDontSeeText('Gambar PF')
+        ->assertDontSeeText('Simpan gambar PF');
 });
 
 test('partial Stock QC keeps damaged units in production until PB inspection is complete', function () {
@@ -923,7 +1594,8 @@ test('partial Stock QC keeps damaged units in production until PB inspection is 
     $this->actingAs($factoryAdmin)
         ->get(route('order-products.index'))
         ->assertSeeText('Stock Partial Chair')
-        ->assertSeeText('Gambar PF (opsional untuk Service)');
+        ->assertDontSeeText('Gambar PF')
+        ->assertDontSeeText('Simpan gambar PF');
 
     $this->patch(route('order-products.factory-drawing.update', $item), [
         'factory_drawing_image' => stockProductImage('partial-stock-factory-drawing.png'),
@@ -1213,6 +1885,7 @@ test('editing an order cannot reduce product quantity below completed progress',
         'guest_source' => 'Lokal',
         'order_type' => 'Bali',
         'total_order' => 100000,
+        'paid_amount' => 10000,
         'deadline' => $deadline,
         'status' => 'Proses Produksi',
     ]);
@@ -1233,6 +1906,7 @@ test('editing an order cannot reduce product quantity below completed progress',
             'guest_name' => $guest->name,
             'guest_source' => 'Lokal',
             'order_type' => 'Bali',
+            'paid_amount' => 10000,
             'deadline' => $deadline,
             'status' => 'Proses Produksi',
             'items' => [[
@@ -1266,6 +1940,7 @@ test('order metadata remains editable while a production product is locked', fun
         'phone' => '0811111111',
         'note' => 'Catatan lama',
         'total_order' => 10000,
+        'paid_amount' => 1000,
         'deadline' => $deadline,
         'status' => 'Proses Produksi',
     ]);
@@ -1288,7 +1963,7 @@ test('order metadata remains editable while a production product is locked', fun
             'guest_source' => 'Instagram',
             'order_type' => 'Luar Bali',
             'phone' => '0822222222',
-            'paid_amount' => 0,
+            'paid_amount' => 1000,
             'deadline' => $deadline,
             'status' => 'Proses Produksi',
             'note' => 'Catatan baru',
@@ -1333,6 +2008,7 @@ test('completed product progress prevents deleting the item from an order', func
         'guest_source' => 'Lokal',
         'order_type' => 'Bali',
         'total_order' => 100000,
+        'paid_amount' => 10000,
         'status' => 'Proses Produksi',
     ]);
     $item = $order->items()->create([
@@ -1394,6 +2070,7 @@ test('only the oldest unfinished product without progress for seven days receive
         'price' => 10000,
         'source' => 'Order',
         'status' => 'Produksi',
+        'factory_sale_price' => 10000,
         'factory_drawing_image' => 'orders/factory-drawings/stagnant-first.png',
     ]);
 
@@ -1404,6 +2081,7 @@ test('only the oldest unfinished product without progress for seven days receive
         'price' => 10000,
         'source' => 'Order',
         'status' => 'Produksi',
+        'factory_sale_price' => 10000,
         'factory_drawing_image' => 'orders/factory-drawings/stagnant-second.png',
     ]);
 
@@ -1414,6 +2092,7 @@ test('only the oldest unfinished product without progress for seven days receive
         'price' => 10000,
         'source' => 'Order',
         'status' => 'Produksi',
+        'factory_sale_price' => 10000,
         'factory_drawing_image' => 'orders/factory-drawings/recent.png',
     ]);
 
@@ -1450,7 +2129,6 @@ test('Factory users cannot bypass QC to return a distributed product to producti
             'items' => [
                 $item->id => [
                     'status' => 'Produksi',
-                    'qty_completed' => 0,
                     'comment' => 'Ditemukan cacat pada kaki kursi.',
                 ],
             ],
@@ -1556,7 +2234,7 @@ test('editing a distributed order item is rejected without changing its producti
     $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'None']);
 });
 
-test('only Pilar Factory can edit production progress in the product queue', function () {
+test('production progress cannot be edited in the product queue', function () {
     $baliAdmin = User::factory()->admin()->create();
     $factoryAdmin = User::factory()->factoryAdmin()->create();
     $order = Order::create([
@@ -1598,7 +2276,7 @@ test('only Pilar Factory can edit production progress in the product queue', fun
     $this->actingAs($factoryAdmin)
         ->get(route('order-products.index'))
         ->assertSeeText($item->product)
-        ->assertSee('name="items['.$item->id.'][qty_completed]"', false);
+        ->assertDontSee('name="items['.$item->id.'][qty_completed]"', false);
 
     $this->from(route('order-products.index'))
         ->patch(route('order-products.update', $item), [
@@ -1609,9 +2287,9 @@ test('only Pilar Factory can edit production progress in the product queue', fun
                 ],
             ],
         ])
-        ->assertRedirect();
+        ->assertSessionHasErrors("items.{$item->id}.qty_completed");
 
-    expect((int) $item->fresh()->qty_completed)->toBe(5);
+    expect((int) $item->fresh()->qty_completed)->toBe(2);
 });
 
 test('PB quality inspection is limited to finished units and tracks inspected progress', function () {
@@ -1626,7 +2304,7 @@ test('PB quality inspection is limited to finished units and tracks inspected pr
         'product' => 'Finishing QC Cabinet',
         'qty' => 100,
         'qty_completed' => 10,
-        'packed_quantity' => 10,
+        'factory_shipped_quantity' => 10,
         'price' => 10000,
         'source' => 'Order',
         'status' => 'Dalam Perjalanan',
@@ -1635,7 +2313,9 @@ test('PB quality inspection is limited to finished units and tracks inspected pr
 
     $this->actingAs($admin)
         ->get(route('order-products.index'))
-        ->assertSeeText('Sudah Dikerjakan')
+        ->assertDontSee('<th>Jumlah Order</th>', false)
+        ->assertDontSee('<th>Sedang Dikerjakan</th>', false)
+        ->assertDontSee('<th>Sudah Dikerjakan</th>', false)
         ->assertSeeText('Hasil pemeriksaan PB: 0/10 unit')
         ->assertSee('data-quality-evidence-result', false)
         ->assertSee('max="10"', false);
@@ -1650,7 +2330,7 @@ test('PB quality inspection is limited to finished units and tracks inspected pr
 
     $this->assertDatabaseHas('order_items', [
         'id' => $item->id,
-        'packed_quantity' => 10,
+        'factory_shipped_quantity' => 10,
         'quality_short_quantity' => 0,
     ]);
 
@@ -1661,7 +2341,7 @@ test('PB quality inspection is limited to finished units and tracks inspected pr
 
     $item->fresh()->update([
         'qty_completed' => 50,
-        'packed_quantity' => 46,
+        'factory_shipped_quantity' => 46,
     ]);
 
     $this->get(route('order-products.index'))

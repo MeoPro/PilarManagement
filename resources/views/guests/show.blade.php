@@ -72,7 +72,7 @@
             <tbody>
                 @forelse($orders as $order)
                     <tr>
-                        <td>{{ $order->created_at->format('d/m/Y') }}</td>
+                        <td>{{ $order->created_at->format('M d Y') }}</td>
                         <td>{{ $order->order_id }}</td>
                         <td>{{ $order->order_type ?? '-' }}</td>
                         <td>

@@ -25,6 +25,8 @@ class PieceworkAssignment extends Model
         'completion_note',
         'cancelled_quantity',
         'cancellation_note',
+        'cancellation_reason',
+        'cancelled_quantity_with_issue',
         'unit_price',
         'target_deadline',
         'is_rework',
@@ -38,6 +40,7 @@ class PieceworkAssignment extends Model
             'target_quantity' => 'integer',
             'completed_quantity' => 'integer',
             'cancelled_quantity' => 'integer',
+            'cancelled_quantity_with_issue' => 'integer',
             'unit_price' => 'decimal:2',
             'target_deadline' => 'date',
             'is_rework' => 'boolean',
@@ -81,5 +84,15 @@ class PieceworkAssignment extends Model
         $remainingTarget = max((int) $this->target_quantity - (int) $this->cancelled_quantity, 0);
 
         return $remainingTarget * (float) ($this->unit_price ?? 0);
+    }
+
+    public function getCancellationReasonLabelAttribute(): ?string
+    {
+        return match ($this->cancellation_reason) {
+            'kesalahan_input' => 'Kesalahan input (tidak dihitung sebagai masalah)',
+            'tidak_hadir' => 'Tidak hadir',
+            'pengerjaan_lama' => 'Pengerjaan lama',
+            default => null,
+        };
     }
 }

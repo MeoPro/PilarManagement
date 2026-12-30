@@ -2,8 +2,10 @@
 
 use App\Models\Category;
 use App\Models\Color;
+use App\Models\Employee;
 use App\Models\Guest;
 use App\Models\Order;
+use App\Models\PieceworkAssignment;
 use App\Models\Product;
 use App\Models\ProductStock;
 use App\Models\User;
@@ -133,6 +135,42 @@ test('order status tabs return only filtered results for asynchronous requests',
         ->assertDontSee('<!doctype html>', false);
 });
 
+test('order list omits per-product worked quantity details', function () {
+    $admin = User::factory()->admin()->create(['accessible_menus' => ['orders']]);
+    $order = Order::create([
+        'order_id' => 'ORDER-WORKED-QUANTITY-HIDDEN',
+        'guest_name' => 'Worked Quantity Guest',
+        'total_order' => 110000,
+        'status' => 'Proses Produksi',
+    ]);
+    $order->items()->createMany([
+        [
+            'product' => 'Completed Chair',
+            'qty' => 10,
+            'qty_completed' => 10,
+            'price' => 10000,
+            'source' => 'Order',
+            'status' => 'Produksi',
+            'factory_status' => 'Produksi',
+        ],
+        [
+            'product' => 'Waiting Table',
+            'qty' => 1,
+            'price' => 10000,
+            'source' => 'Order',
+            'status' => 'Produksi',
+            'factory_status' => 'Siap Produksi',
+        ],
+    ]);
+
+    $this->actingAs($admin)
+        ->get(route('orders.index'))
+        ->assertSeeText('Completed Chair')
+        ->assertSeeText('Waiting Table')
+        ->assertDontSeeText('10 unit · 10 dikerjakan')
+        ->assertDontSeeText('1 unit · 0 dikerjakan');
+});
+
 test('order summary counts this month and archives paid completed orders under the completed tab', function () {
     $this->travelTo('2026-11-18 10:00:00');
     $admin = User::factory()->admin()->create(['accessible_menus' => ['orders']]);
@@ -188,7 +226,7 @@ test('order summary counts this month and archives paid completed orders under t
         ->assertSee('<strong>Rp 200,000</strong>', false)
         ->assertDontSee('<span>Pending</span>', false)
         ->assertDontSee('<span>Selesai</span>', false)
-        ->assertSeeText($currentMonthCompletedOrder->order_id)
+        ->assertDontSeeText($currentMonthCompletedOrder->order_id)
         ->assertSeeText($currentMonthActiveOrder->order_id)
         ->assertSeeText($unpaidCompletedOrder->order_id)
         ->assertSeeText('ORDER-CANCELLED-UNPAID')
@@ -197,12 +235,12 @@ test('order summary counts this month and archives paid completed orders under t
 
     $content = $response->getContent();
     expect(preg_match('/<span>Total Order Bulan Ini<\/span>\s*<strong>3<\/strong>/', $content))->toBe(1)
-        ->and(preg_match('/class="order-status-dot"><\/span>\s*Semua\s*<span class="order-status-count">5<\/span>/', $content))->toBe(1);
+        ->and(preg_match('/class="order-status-dot"><\/span>\s*Semua\s*<span class="order-status-count">4<\/span>/', $content))->toBe(1);
 
-    $this->get(route('orders.index', ['status' => 'Selesai']))
+    $this->get(route('completed-orders.index'))
         ->assertSeeText($archivedOrder->order_id)
-        ->assertSeeText($unpaidCompletedOrder->order_id)
-        ->assertSeeText($currentMonthCompletedOrder->order_id);
+        ->assertSeeText($currentMonthCompletedOrder->order_id)
+        ->assertDontSeeText($unpaidCompletedOrder->order_id);
 });
 
 test('daftar tamu menampilkan detail order tersimpan dan mendukung pencarian', function () {
@@ -343,6 +381,7 @@ test('percepatan deadline produk produksi menunggu persetujuan PF dan dapat dipe
         'guest_name' => $guest->name,
         'guest_source' => 'Lokal',
         'total_order' => 100,
+        'paid_amount' => 10,
         'deadline' => $currentDeadline,
         'status' => 'Proses Produksi',
     ]);
@@ -481,12 +520,12 @@ test('deadline internal PF mengurangi satu minggu atau satu bulan sesuai sisa wa
     $this->actingAs($factoryAdmin)
         ->get(route('orders.show', $order))
         ->assertSee('Target PF:')
-        ->assertSee('15 Jan 2026')
-        ->assertSee('22 Jan 2026');
+        ->assertSee('Jan 15 2026')
+        ->assertSee('Jan 22 2026');
 
     $this->get(route('orders.index', ['search' => 'FACTORY-DEADLINE-three-weeks']))
         ->assertDontSee('Target PF:')
-        ->assertSee('15/01/2026');
+        ->assertSee('Jan 15 2026');
 });
 
 test('PF dapat menyetujui pengajuan deadline dan tanggal aktif berubah', function () {
@@ -601,7 +640,8 @@ test('pembayaran awal dan cicilan order tersimpan sesuai tanggal dan batas tagih
 
     $this->get(route('orders.index', ['search' => 'ORD-PAYMENT']))
         ->assertSee('50,0%')
-        ->assertSee('Sisa Rp 250,000');
+        ->assertSee('Sisa Rp 250,000')
+        ->assertDontSeeText('Belum lunas');
 
     $this->post(route('orders.payments.store', $order), [
         'amount' => '250,001',
@@ -960,6 +1000,111 @@ test('laporan kategori mengurutkan jumlah unit terjual dan tidak menghitung orde
         'Less Popular Category',
         '5 unit',
     ])->assertDontSee('Cancelled Category');
+});
+
+test('laporan kategori memfilter periode dan menampilkan rincian produk', function () {
+    $this->travelTo('2026-11-15 12:00:00');
+    $guest = Guest::create(['name' => 'Period Category Guest']);
+    $chairCategory = Category::create(['name' => 'Kursi']);
+    $tableCategory = Category::create(['name' => 'Meja']);
+    $cancelledCategory = Category::create(['name' => 'Kategori Batal']);
+
+    $createOrder = function (string $orderId, string $status, string $createdAt) use ($guest): Order {
+        $order = Order::create([
+            'order_id' => $orderId,
+            'guest_id' => $guest->id,
+            'guest_name' => $guest->name,
+            'total_order' => 100,
+            'status' => $status,
+        ]);
+        $order->forceFill([
+            'created_at' => $createdAt,
+            'updated_at' => $createdAt,
+        ])->save();
+
+        return $order;
+    };
+
+    $novemberOrder = $createOrder('ORD-CATEGORY-NOV', 'Selesai', '2026-11-02 10:00:00');
+    $octoberOrder = $createOrder('ORD-CATEGORY-OCT', 'Selesai', '2026-10-30 10:00:00');
+    $januaryOrder = $createOrder('ORD-CATEGORY-JAN', 'None', '2026-01-10 10:00:00');
+    $lastYearOrder = $createOrder('ORD-CATEGORY-LAST-YEAR', 'Selesai', '2025-12-31 10:00:00');
+    $cancelledOrder = $createOrder('ORD-CATEGORY-CANCELLED-PERIOD', 'Cancel', '2026-11-10 10:00:00');
+
+    $novemberOrder->items()->createMany([
+        ['product' => 'Kursi Makan', 'category_id' => $chairCategory->id, 'qty' => 4, 'price' => 25],
+        ['product' => 'Kursi Bar', 'category_id' => $chairCategory->id, 'qty' => 2, 'price' => 25],
+        ['product' => 'Meja Tamu', 'category_id' => $tableCategory->id, 'qty' => 3, 'price' => 25],
+    ]);
+    $octoberOrder->items()->create([
+        'product' => 'Kursi Makan',
+        'category_id' => $chairCategory->id,
+        'qty' => 10,
+        'price' => 25,
+    ]);
+    $januaryOrder->items()->create([
+        'product' => 'Kursi Bar',
+        'category_id' => $chairCategory->id,
+        'qty' => 5,
+        'price' => 25,
+    ]);
+    $lastYearOrder->items()->create([
+        'product' => 'Meja Tamu',
+        'category_id' => $tableCategory->id,
+        'qty' => 10,
+        'price' => 25,
+    ]);
+    $cancelledOrder->items()->create([
+        'product' => 'Kursi Batal',
+        'category_id' => $cancelledCategory->id,
+        'qty' => 100,
+        'price' => 25,
+    ]);
+
+    $this->get(route('reports.popular-categories', [
+        'period' => 'month',
+        'month' => '2026-11',
+    ]))->assertSeeInOrder([
+        'Kursi',
+        '6 unit',
+        'Meja',
+        '3 unit',
+    ])->assertDontSee('Kategori Batal');
+
+    $this->get(route('reports.popular-categories.show', [
+        'category' => $chairCategory->id,
+        'period' => 'month',
+        'month' => '2026-11',
+    ]))->assertSeeInOrder([
+        'Kursi Makan',
+        '4 unit',
+        'Kursi Bar',
+        '2 unit',
+    ])->assertDontSee('Kursi Batal');
+
+    $this->get(route('reports.popular-categories', [
+        'period' => 'year',
+        'year' => '2026',
+    ]))->assertSeeInOrder([
+        'Kursi',
+        '21 unit',
+        'Meja',
+        '3 unit',
+    ])->assertDontSee('Kategori Batal');
+});
+
+test('laporan kategori menampilkan kesalahan untuk format bulan yang tidak valid', function () {
+    $reportUrl = route('reports.popular-categories');
+
+    $this->from($reportUrl)
+        ->get(route('reports.popular-categories', [
+            'period' => 'month',
+            'month' => 'invalid',
+        ]))
+        ->assertRedirect($reportUrl)
+        ->assertSessionHasErrors(['month']);
+
+    $this->get($reportUrl)->assertSeeText('Periksa kembali filter periode.');
 });
 
 test('profil tamu menampilkan total belanja dan riwayat pembelian milik tamu saja', function () {
@@ -1400,18 +1545,13 @@ test('order yang terlambat ditampilkan urgent kecuali order selesai atau dibatal
     ]);
 
     $indexResponse = $this->get(route('orders.index', ['search' => 'ORD-OVERDUE-']));
-    $overdueResponse = $this->get(route('orders.show', $overdueOrder));
-    $completedResponse = $this->get(route('orders.show', $completedOrder));
-    $cancelledResponse = $this->get(route('orders.show', $cancelledOrder));
 
     $indexResponse->assertSee('ORD-OVERDUE-STATUS')
         ->assertSeeText('URGENT')
         ->assertSeeText('Terlambat 1 hari');
-    $overdueResponse->assertSeeText('URGENT');
-    $completedResponse->assertDontSee('URGENT')
-        ->assertSeeText('Selesai');
-    $cancelledResponse->assertDontSee('URGENT')
-        ->assertSeeText('Cancel');
+    expect($overdueOrder->is_urgent)->toBeTrue()
+        ->and($completedOrder->is_urgent)->toBeFalse()
+        ->and($cancelledOrder->is_urgent)->toBeFalse();
 });
 
 test('jenis order wajib dipilih saat menyimpan order', function () {
@@ -1475,7 +1615,7 @@ test('form order baru tidak menyediakan pilihan status order', function () {
         ->assertDontSee('<select name="status">', false);
 });
 
-test('produk Stock baru masuk antrean distribusi PB dan tidak muncul di Factory', function () {
+test('produk Stock baru terlihat oleh Factory untuk pemeriksaan sebelum PB', function () {
     Storage::fake('public');
     $guest = Guest::create(['name' => 'Guest']);
     $product = Product::factory()->create([
@@ -1505,6 +1645,7 @@ test('produk Stock baru masuk antrean distribusi PB dan tidak muncul di Factory'
                 'price' => 100,
                 'source' => 'Stock',
                 'status' => 'Produksi',
+                'stock_stage' => ProductStock::STAGE_FINISHED,
                 'status_image' => UploadedFile::fake()->create('production.jpg', 100, 'image/jpeg'),
             ],
         ],
@@ -1522,7 +1663,7 @@ test('produk Stock baru masuk antrean distribusi PB dan tidak muncul di Factory'
 
     expect($order->status)->toBe('Distribusi')
         ->and($order->guest_source)->toBe('Online')
-        ->and($item->status)->toBe('Distribusi')
+        ->and($item->status)->toBe('None')
         ->and($item->factory_status)->toBe('None')
         ->and($item->status_image)->toBeNull();
 
@@ -1531,12 +1672,14 @@ test('produk Stock baru masuk antrean distribusi PB dan tidak muncul di Factory'
     ]);
     $this->actingAs($factoryAdmin)
         ->get(route('order-products.index'))
-        ->assertDontSeeText('ORD-003')
-        ->assertDontSeeText('Product One');
+        ->assertSeeText('ORD-003')
+        ->assertSeeText('Product One');
     $this->get(route('orders.index'))
-        ->assertDontSeeText('ORD-003')
-        ->assertDontSeeText('Product One');
-    $this->get(route('orders.show', $order))->assertNotFound();
+        ->assertSeeText('ORD-003')
+        ->assertSeeText('Product One');
+    $this->get(route('orders.show', $order))
+        ->assertOk()
+        ->assertSeeText('ORD-003');
 });
 
 test('endpoint produksi menolak perubahan status order tanpa perubahan produk', function () {
@@ -1558,7 +1701,7 @@ test('endpoint produksi menolak perubahan status order tanpa perubahan produk', 
     expect($order->fresh()->status)->toBe('None');
 });
 
-test('order changes to production when every product enters production', function () {
+test('order remains new until every product is ready for production', function () {
     Storage::fake('public');
     $guest = Guest::create(['name' => 'Production Status Guest']);
     $deliveryDeadline = today()->addWeeks(3)->toDateString();
@@ -1567,6 +1710,7 @@ test('order changes to production when every product enters production', functio
         'guest_id' => $guest->id,
         'guest_name' => $guest->name,
         'total_order' => 20000,
+        'paid_amount' => 2000,
         'deadline' => $deliveryDeadline,
         'status' => 'None',
     ]);
@@ -1612,7 +1756,7 @@ test('order changes to production when every product enters production', functio
         ])
         ->assertRedirect(route('orders.edit', $order));
 
-    expect($order->fresh()->status)->toBe('Proses Produksi')
+    expect($order->fresh()->status)->toBe('None')
         ->and($firstItem->fresh()->factory_status)->toBe('None')
         ->and($secondItem->fresh()->factory_status)->toBe('None');
 
@@ -1627,7 +1771,7 @@ test('order changes to production when every product enters production', functio
         ])
         ->assertRedirect();
 
-    expect($order->fresh()->status)->toBe('Proses Produksi');
+    expect($order->fresh()->status)->toBe('None');
 
     $this->patch(route('order-products.factory-drawing.update', $secondItem), [
         'factory_drawing_image' => UploadedFile::fake()->create('table-work-drawing.jpg', 100, 'image/jpeg'),
@@ -1675,11 +1819,11 @@ test('order status follows PB production while PF drawings are pending', functio
 
     $secondItem->update(['status' => 'Produksi']);
 
-    expect($order->fresh()->status)->toBe('Proses Produksi');
+    expect($order->fresh()->status)->toBe('None');
 
     $firstItem->update(['factory_drawing_image' => 'orders/factory-drawings/model-chair.jpg']);
     $order->synchronizeProductionStatusFromItems();
-    expect($order->fresh()->status)->toBe('Proses Produksi');
+    expect($order->fresh()->status)->toBe('None');
 
     $secondItem->update(['factory_drawing_image' => 'orders/factory-drawings/model-table.jpg']);
     $order->synchronizeProductionStatusFromItems();
@@ -1687,6 +1831,132 @@ test('order status follows PB production while PF drawings are pending', functio
     expect($order->fresh()->status)->toBe('Proses Produksi')
         ->and($firstItem->fresh()->factory_status)->toBe('None')
         ->and($secondItem->fresh()->factory_status)->toBe('None');
+});
+
+test('order follows the furthest assigned production stage while another item is pending', function () {
+    $admin = User::factory()->admin()->create();
+    $order = Order::create([
+        'order_id' => 'LEAST-ADVANCED-PRODUCT-STATUS',
+        'guest_name' => 'Least Advanced Product Guest',
+        'total_order' => 200,
+        'status' => 'Distribusi',
+    ]);
+    $firstItem = $order->items()->create([
+        'product' => 'Finishing Product',
+        'qty' => 1,
+        'price' => 100,
+        'source' => 'Order',
+        'status' => 'Finishing',
+        'factory_status' => 'Finishing',
+    ]);
+    $distributedItem = $order->items()->create([
+        'product' => 'Shipped Product',
+        'qty' => 1,
+        'price' => 100,
+        'source' => 'Order',
+        'status' => 'Distribusi',
+        'factory_status' => 'Distribusi',
+    ]);
+    $newItem = $order->items()->create([
+        'product' => 'New Product',
+        'qty' => 1,
+        'price' => 100,
+        'source' => 'Order',
+        'status' => 'Produksi',
+        'factory_status' => 'None',
+    ]);
+
+    $order->synchronizeProductionStatusFromItems();
+
+    expect($order->fresh()->status)->toBe('None');
+
+    $firstItem->update([
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+    ]);
+    $distributedItem->update([
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+    ]);
+    $newItem->update([
+        'status' => 'Produksi',
+        'factory_status' => 'Produksi',
+    ]);
+    $order->synchronizeProductionStatusFromItems();
+    expect($order->fresh()->status)->toBe('Proses Produksi');
+
+    $tukang = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Tukang',
+    ]);
+    PieceworkAssignment::factory()->create([
+        'employee_id' => $tukang->id,
+        'order_item_id' => $firstItem->id,
+    ]);
+    $order->synchronizeProductionStatusFromItems();
+    expect($order->fresh()->status)->toBe('Produksi');
+
+    PieceworkAssignment::factory()->create([
+        'employee_id' => $tukang->id,
+        'order_item_id' => $distributedItem->id,
+    ]);
+    $order->synchronizeProductionStatusFromItems();
+    expect($order->fresh()->status)->toBe('Produksi');
+
+    PieceworkAssignment::factory()->create([
+        'employee_id' => $tukang->id,
+        'order_item_id' => $newItem->id,
+    ]);
+    $order->synchronizeProductionStatusFromItems();
+
+    expect($order->fresh()->status)->toBe('Produksi');
+    $this->actingAs($admin)
+        ->get(route('orders.index', ['status' => 'Produksi']))
+        ->assertSeeText($order->order_id)
+        ->assertSeeText('Produksi');
+});
+
+test('SPK status follows an active production item before another product finishing', function () {
+    $order = Order::create([
+        'order_id' => 'FINISHING-OVERRIDES-PENDING-STATUS',
+        'guest_name' => 'Finishing Priority Guest',
+        'total_order' => 200,
+        'status' => 'Proses Produksi',
+    ]);
+    $order->items()->createMany([
+        [
+            'product' => 'Finished Production Chair',
+            'qty' => 10,
+            'qty_completed' => 10,
+            'price' => 100,
+            'source' => 'Order',
+            'status' => 'Finishing',
+            'factory_status' => 'Finishing',
+        ],
+        [
+            'product' => 'Waiting Production Table',
+            'qty' => 1,
+            'price' => 100,
+            'source' => 'Order',
+            'status' => 'Produksi',
+            'factory_status' => 'Siap Produksi',
+        ],
+    ]);
+    $productionItem = $order->items()
+        ->where('product', 'Waiting Production Table')
+        ->firstOrFail();
+    $tukang = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Tukang',
+    ]);
+    PieceworkAssignment::factory()->create([
+        'employee_id' => $tukang->id,
+        'order_item_id' => $productionItem->id,
+    ]);
+
+    $order->synchronizeProductionStatusFromItems();
+
+    expect($order->fresh()->status)->toBe('Produksi');
 });
 
 test('stale new order status is reconciled when the order edit page is opened', function () {
@@ -1731,6 +2001,7 @@ test('order returns to new when an unstarted product is added to an order in pro
         'guest_id' => $guest->id,
         'guest_name' => $guest->name,
         'total_order' => 100,
+        'paid_amount' => 10,
         'status' => 'Proses Produksi',
     ]);
     $existingItem = $order->items()->create([
@@ -2263,12 +2534,13 @@ test('adding a Stock item to an existing order sends it directly to the PB queue
                 'price' => 10000,
                 'source' => 'Stock',
                 'status' => 'None',
+                'stock_stage' => ProductStock::STAGE_FINISHED,
             ],
         ],
     ])->assertRedirect(route('orders.index'));
 
     $stockItem = $order->items()->where('source', 'Stock')->firstOrFail();
-    expect($stockItem->status)->toBe('Distribusi')
+    expect($stockItem->status)->toBe('None')
         ->and($stockItem->factory_status)->toBe('None');
 });
 
@@ -2349,6 +2621,7 @@ test('order tidak dapat ditandai selesai manual jika masih ada produk yang belum
         'guest_name' => 'Guest',
         'guest_source' => 'Lokal',
         'total_order' => 200,
+        'paid_amount' => 20,
         'status' => 'Proses Produksi',
     ]);
 
@@ -2374,6 +2647,7 @@ test('order tidak dapat ditandai selesai manual jika masih ada produk yang belum
         'guest_name' => 'Guest Updated',
         'guest_source' => 'Online',
         'order_type' => 'Ekspor',
+        'paid_amount' => 20,
         'items' => [
             [
                 'id' => $readyItem->id,

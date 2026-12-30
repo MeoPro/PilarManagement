@@ -61,7 +61,7 @@
             </div>
 
             <div>
-                <label for="product-price">Harga PB per unit (Rp)</label>
+                <label for="product-price">Harga jual PB ke tamu per unit (Rp)</label>
                 <input
                     id="product-price"
                     type="text"
@@ -69,7 +69,7 @@
                     name="price"
                     class="price-input"
                     data-money-input
-                    value="{{ old('price', isset($product) ? rtrim(rtrim(number_format((float) $product->price, 2, '.', ','), '0'), '.') : '') }}"
+                    value="{{ old('price', isset($product) && $product->price !== null ? rtrim(rtrim(number_format((float) $product->price, 2, '.', ','), '0'), '.') : '') }}"
                     autocomplete="off"
                     oninput="formatProductPrice(this)"
                     required
@@ -78,7 +78,7 @@
 
             @if($showFactorySalePrice)
                 <div>
-                    <label for="product-factory-sale-price">Harga PF per unit (Rp)</label>
+                    <label for="product-factory-sale-price">Harga jual PF ke PB per unit (Rp)</label>
                     <input
                         id="product-factory-sale-price"
                         type="text"
@@ -166,8 +166,13 @@
                         @endforeach
                     </div>
                 @endif
-                <input id="product-mockup" type="file" name="mockups[]" accept="image/jpeg,image/png,image/webp" multiple>
-                <small>Opsional, hingga 10 foto. Gambar PB tersimpan terpisah dari gambar PF.</small>
+                @if(isset($product))
+                    <small>Gambar 1 hanya dapat diubah melalui detail order.</small>
+                @else
+                    <input id="product-mockup" type="file" name="mockups[]" accept="image/jpeg,image/png,image/webp" multiple>
+                    <small id="product-mockup-selection" class="product-mockup-selection" role="status">Belum ada file dipilih.</small>
+                    <small>Opsional, hingga 10 foto. Gambar PB tersimpan terpisah dari gambar PF.</small>
+                @endif
             </div>
 
             <div>
@@ -183,8 +188,12 @@
                 @else
                     <p class="muted">Belum ada gambar kerja PF.</p>
                 @endif
-                <input id="product-factory-mockup" type="file" name="factory_mockup" accept="image/jpeg,image/png,image/webp">
-                <small>Opsional, maksimal 5 MB. Gambar ini hanya untuk referensi Pilar Factory.</small>
+                @if(isset($product))
+                    <small>Gambar 2 hanya dapat diubah melalui detail order.</small>
+                @else
+                    <input id="product-factory-mockup" type="file" name="factory_mockup" accept="image/jpeg,image/png,image/webp">
+                    <small>Opsional, maksimal 5 MB. Gambar ini hanya untuk referensi Pilar Factory.</small>
+                @endif
             </div>
         </div>
     </section>
@@ -216,5 +225,17 @@
         input.value = parts.length > 0
             ? `${integerPart}.${decimalPart}`
             : integerPart;
+    }
+
+    const mockupInput = document.getElementById('product-mockup');
+    const mockupSelection = document.getElementById('product-mockup-selection');
+    if (mockupInput && mockupSelection) {
+        mockupInput.addEventListener('change', () => {
+            const selectedFileNames = Array.from(mockupInput.files, (file) => file.name);
+
+            mockupSelection.textContent = selectedFileNames.length > 0
+                ? `Dipilih: ${selectedFileNames.join(', ')}`
+                : 'Belum ada file dipilih.';
+        });
     }
 </script>

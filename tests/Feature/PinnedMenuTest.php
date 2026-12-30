@@ -148,7 +148,7 @@ it('groups attendance and orders and saves sidebar order per user', function () 
         '<p class="navigation-label">Orderan</p>',
     ], false);
     $orderedNavigation = $orderedNavigationResponse->getContent();
-    expect(strpos($orderedNavigation, 'Produk Orderan'))
+    expect(strpos($orderedNavigation, 'Produk Sampai'))
         ->toBeLessThan(strpos($orderedNavigation, 'Daftar Order'));
 
     $secondAdmin = User::factory()->admin()->create([
@@ -157,7 +157,7 @@ it('groups attendance and orders and saves sidebar order per user', function () 
     $this->actingAs($secondAdmin);
     $defaultNavigation = $this->get(route('admin.index'))->getContent();
     expect(strpos($defaultNavigation, 'Daftar Order'))
-        ->toBeLessThan(strpos($defaultNavigation, 'Produk Orderan'));
+        ->toBeLessThan(strpos($defaultNavigation, 'Produk Sampai'));
 });
 
 it('allows the owner to place the Pengaturan group at the top of the sidebar', function () {

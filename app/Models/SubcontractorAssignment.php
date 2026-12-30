@@ -17,6 +17,7 @@ class SubcontractorAssignment extends Model
         'subcontractor_id',
         'created_by_id',
         'assigned_quantity',
+        'unit_price',
         'target_deadline',
         'qty_completed',
         'status',
@@ -28,6 +29,7 @@ class SubcontractorAssignment extends Model
     {
         return [
             'assigned_quantity' => 'integer',
+            'unit_price' => 'decimal:2',
             'target_deadline' => 'date',
             'qty_completed' => 'integer',
             'is_rework' => 'boolean',

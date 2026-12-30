@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\ActivityLog;
+use App\Models\AdminAttendance;
 use App\Models\Employee;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -26,10 +28,41 @@ test('owner can create and deactivate an admin for a separate business unit', fu
         ->and($factoryAdmin->accessibleUnits())->toBe([User::UNIT_FACTORY])
         ->and($factoryAdmin->accessible_menus)->toBe(['orders', 'order_products']);
 
+    AdminAttendance::create([
+        'user_id' => $factoryAdmin->id,
+        'attendance_date' => '2026-11-15',
+        'attendance_session' => 'morning',
+    ]);
+    ActivityLog::create([
+        'user_id' => $factoryAdmin->id,
+        'actor_name' => $factoryAdmin->name,
+        'business_unit' => User::UNIT_FACTORY,
+        'action' => 'Aksi admin pabrik',
+        'method' => 'POST',
+        'description' => 'Riwayat milik factory admin',
+        'occurred_at' => '2026-11-15 08:00:00',
+    ]);
+    $otherAdmin = User::factory()->admin()->create();
+    ActivityLog::create([
+        'user_id' => $otherAdmin->id,
+        'actor_name' => $otherAdmin->name,
+        'business_unit' => User::UNIT_BALI,
+        'action' => 'Aksi admin lain',
+        'method' => 'POST',
+        'description' => 'RIWAYAT_ADMIN_LAIN_PRIVATE',
+        'occurred_at' => '2026-11-15 08:00:00',
+    ]);
+
+    $this->get(route('admin.users.index'))
+        ->assertSee('<a href="'.route('admin.users.show', $factoryAdmin).'">'.$factoryAdmin->name.'</a>', false);
+
     $this->get(route('admin.users.show', $factoryAdmin))
         ->assertSee('factory-admin@example.com')
         ->assertSee('Pilar Factory')
-        ->assertSee('Produk Orderan');
+        ->assertSee('Produk Orderan')
+        ->assertSeeText('15 Nov 2026')
+        ->assertSeeText('Riwayat milik factory admin')
+        ->assertDontSeeText('RIWAYAT_ADMIN_LAIN_PRIVATE');
 
     $this->put(route('admin.users.update', $factoryAdmin), [
         'name' => $factoryAdmin->name,
@@ -229,9 +262,13 @@ test('employee and attendance menus enforce separate access permissions', functi
 
 test('unit admins cannot manage accounts or inspect owner activity logs', function () {
     $admin = User::factory()->admin()->create();
+    $managedAdmin = User::factory()->factoryAdmin()->create();
 
     $this->actingAs($admin)
         ->get(route('admin.users.index'))
+        ->assertForbidden();
+
+    $this->get(route('admin.users.show', $managedAdmin))
         ->assertForbidden();
 
     $this->get(route('admin.activity-log.index'))

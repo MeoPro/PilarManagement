@@ -7,7 +7,7 @@
         <div>
             <p class="page-eyebrow">Master data</p>
             <h1>Katalog Produk</h1>
-            <p>Produk katalog dapat dipilih saat membuat order untuk mengisi detailnya otomatis.</p>
+            <p>Katalog adalah master semua produk, termasuk yang belum memiliki stok. Jumlah stok fisik per unit dan tahap produksi tercatat terpisah di Stock Produk.</p>
         </div>
         <a href="{{ route('products.create') }}" class="btn btn-primary">+ Tambah Produk</a>
     </div>
@@ -36,16 +36,20 @@
                     <th>Kategori</th>
                     <th>Ukuran</th>
                     <th>Warna</th>
-                    <th>Harga PB</th>
+                    <th>Harga jual PB ke tamu</th>
                     <th>Stok</th>
                     @if($showFactorySalePrice)
-                        <th>Harga PF</th>
+                        <th>Harga jual PF ke PB</th>
                     @endif
                     <th>Aksi</th>
                 </tr>
             </thead>
             <tbody>
                 @forelse($products as $product)
+                    @php($baliRawStock = $product->stockBalances->where('business_unit', \App\Models\User::UNIT_BALI)->where('stock_stage', \App\Models\ProductStock::STAGE_RAW)->sum('quantity'))
+                    @php($baliFinishedStock = $product->stockBalances->where('business_unit', \App\Models\User::UNIT_BALI)->where('stock_stage', \App\Models\ProductStock::STAGE_FINISHED)->sum('quantity'))
+                    @php($factoryRawStock = $product->stockBalances->where('business_unit', \App\Models\User::UNIT_FACTORY)->where('stock_stage', \App\Models\ProductStock::STAGE_RAW)->sum('quantity'))
+                    @php($factoryFinishedStock = $product->stockBalances->where('business_unit', \App\Models\User::UNIT_FACTORY)->where('stock_stage', \App\Models\ProductStock::STAGE_FINISHED)->sum('quantity'))
                     <tr>
                         <td>{{ $product->sku ?? '—' }}</td>
                         <td>
@@ -66,12 +70,12 @@
                         <td>{{ $product->category?->name ?? '—' }}</td>
                         <td>{{ $product->dimensions ?? '—' }}</td>
                         <td>{{ implode(', ', $product->colors ?? []) ?: '—' }}</td>
-                        <td>Rp {{ number_format((float) $product->price, 0, '.', ',') }}</td>
+                        <td>{{ $product->price !== null ? 'Rp '.number_format((float) $product->price, 0, '.', ',') : '—' }}</td>
                         <td>
-                            <span>PB · Mentah {{ (int) ($product->stockBalances->firstWhere(fn ($stock) => $stock->business_unit === \App\Models\User::UNIT_BALI && $stock->stock_stage === \App\Models\ProductStock::STAGE_RAW)?->quantity ?? 0 }}</span>
-                            <small>PB · Finishing {{ (int) ($product->stockBalances->firstWhere(fn ($stock) => $stock->business_unit === \App\Models\User::UNIT_BALI && $stock->stock_stage === \App\Models\ProductStock::STAGE_FINISHED)?->quantity ?? 0 }}</small>
-                            <small>PF · Mentah {{ (int) ($product->stockBalances->firstWhere(fn ($stock) => $stock->business_unit === \App\Models\User::UNIT_FACTORY && $stock->stock_stage === \App\Models\ProductStock::STAGE_RAW)?->quantity ?? 0 }}</small>
-                            <small>PF · Finishing {{ (int) ($product->stockBalances->firstWhere(fn ($stock) => $stock->business_unit === \App\Models\User::UNIT_FACTORY && $stock->stock_stage === \App\Models\ProductStock::STAGE_FINISHED)?->quantity ?? 0 }}</small>
+                            <span>PB · Mentah {{ $baliRawStock }}</span>
+                            <small>PB · Finishing {{ $baliFinishedStock }}</small>
+                            <small>PF · Mentah {{ $factoryRawStock }}</small>
+                            <small>PF · Finishing {{ $factoryFinishedStock }}</small>
                         </td>
                         @if($showFactorySalePrice)
                             <td>{{ $product->factory_sale_price !== null ? 'Rp '.number_format((float) $product->factory_sale_price, 0, ',', '.') : '—' }}</td>

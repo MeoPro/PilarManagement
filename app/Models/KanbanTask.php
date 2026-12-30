@@ -54,6 +54,40 @@ class KanbanTask extends Model
 
     public function statusChanges(): HasMany
     {
-        return $this->hasMany(KanbanTaskStatusChange::class)->orderBy('changed_at');
+        return $this->hasMany(KanbanTaskStatusChange::class)
+            ->orderBy('changed_at')
+            ->orderBy('id');
+    }
+
+    public function getBoardStatusAttribute(): string
+    {
+        return $this->status === 'belum_selesai' ? 'proses' : $this->status;
+    }
+
+    public function getStatusLabelAttribute(): string
+    {
+        return self::labelForStatus($this->status);
+    }
+
+    public static function labelForStatus(string $status): string
+    {
+        return $status === 'belum_selesai'
+            ? self::STATUSES['proses']
+            : (self::STATUSES[$status] ?? $status);
+    }
+
+    public function isReopened(): bool
+    {
+        $statusChanges = $this->statusChanges;
+        $latestStatusChange = $statusChanges->last();
+        $latestCompletion = $statusChanges->where('to_status', 'selesai')->last();
+        $reopenChange = $latestCompletion === null
+            ? null
+            : $statusChanges->first(fn (KanbanTaskStatusChange $statusChange): bool => $statusChange->id > $latestCompletion->id
+                && filled($statusChange->reason));
+
+        return $this->status !== 'selesai'
+            && $reopenChange !== null
+            && $latestStatusChange !== null;
     }
 }

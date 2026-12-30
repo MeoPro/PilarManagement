@@ -11,37 +11,54 @@ document.addEventListener('click', (event) => {
         const action = trigger.dataset.pieceworkAction;
         const context = trigger.dataset.pieceworkContext ?? 'borongan';
         const isCancellation = action === 'cancel';
+        const isDamage = action === 'damage';
+        const isCompletion = action === 'complete';
         const remaining = Math.max(Number.parseInt(trigger.dataset.pieceworkRemaining ?? '0', 10) || 0, 0);
         const quantity = form.querySelector('[data-piecework-action-quantity]');
+        const quality = form.querySelector('[data-piecework-quality]');
+        const cancellationReasonField = form.querySelector('[data-piecework-cancellation-reason-field]');
+        const cancellationReason = form.querySelector('[data-piecework-cancellation-reason]');
         const note = form.querySelector('[data-piecework-action-note]');
         const methodOverride = form.querySelector('[data-piecework-method]');
+        const fillAllButton = form.querySelector('[data-piecework-fill-all]');
 
         if (!(quantity instanceof HTMLInputElement)
+            || !(quality instanceof HTMLSelectElement)
+            || !(cancellationReasonField instanceof HTMLElement)
+            || !(cancellationReason instanceof HTMLSelectElement)
             || !(note instanceof HTMLTextAreaElement)
             || !(methodOverride instanceof HTMLInputElement)) {
             return;
         }
 
         form.action = trigger.dataset.pieceworkUrl;
-        methodOverride.disabled = isCancellation;
-        methodOverride.value = isCancellation ? '' : 'PATCH';
-        quantity.min = remaining === 0 ? '0' : '1';
-        quantity.max = String(remaining);
-        quantity.value = remaining === 0 ? '0' : '';
+        methodOverride.disabled = !isCompletion;
+        methodOverride.value = isCompletion ? 'PATCH' : '';
+        quantity.min = isDamage ? '1' : (remaining === 0 ? '0' : '1');
+        quantity.max = isDamage ? '1' : String(remaining);
+        quantity.value = isDamage ? '1' : (remaining === 0 ? '0' : '');
+        quantity.readOnly = isDamage;
         form.querySelector('[data-piecework-action-title]').textContent = isCancellation
             ? `Batalkan tugas ${context}`
-            : `Selesaikan tugas ${context}`;
+            : (isDamage ? 'Catat produk rusak' : `Selesaikan tugas ${context}`);
         form.querySelector('[data-piecework-action-product]').textContent = trigger.dataset.pieceworkProduct;
         form.querySelector('[data-piecework-quantity-label]').textContent = isCancellation
             ? 'Jumlah yang dibatalkan'
-            : 'Jumlah yang diselesaikan';
+            : (isDamage ? 'Jumlah rusak' : 'Jumlah yang diselesaikan');
         form.querySelector('[data-piecework-action-submit]').textContent = isCancellation
             ? 'Konfirmasi pembatalan'
-            : 'Konfirmasi penyelesaian';
+            : (isDamage ? 'Catat kerusakan' : 'Konfirmasi penyelesaian');
+        note.required = false;
+        cancellationReasonField.hidden = !isCancellation;
+        cancellationReason.disabled = !isCancellation;
+        cancellationReason.required = isCancellation;
+        quality.disabled = isCancellation || isDamage;
+        quality.required = !isCancellation && !isDamage;
+        form.querySelector('[data-piecework-quality-field]').hidden = isCancellation || isDamage;
         form.querySelector('[data-piecework-note-label]').textContent = isCancellation
-            ? 'Alasan pembatalan'
-            : 'Catatan penyelesaian (opsional)';
-        note.required = isCancellation;
+            ? 'Catatan tambahan (opsional)'
+            : (isDamage ? 'Catatan kerusakan (opsional)' : 'Catatan penyelesaian (opsional)');
+        fillAllButton.hidden = isDamage;
 
         if (!dialog.open) {
             dialog.showModal();

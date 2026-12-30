@@ -10,14 +10,17 @@ class OrderEvent extends Model
     protected $fillable = [
         'order_id',
         'order_item_id',
+        'employee_id',
         'type',
         'title',
         'description',
+        'quantity',
         'image_path',
         'occurred_at',
     ];
 
     protected $casts = [
+        'quantity' => 'integer',
         'occurred_at' => 'datetime',
     ];
 
@@ -41,5 +44,10 @@ class OrderEvent extends Model
     public function orderItem(): BelongsTo
     {
         return $this->belongsTo(OrderItem::class);
+    }
+
+    public function employee(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class);
     }
 }

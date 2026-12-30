@@ -4,6 +4,7 @@ use App\Models\Category;
 use App\Models\Guest;
 use App\Models\Order;
 use App\Models\Product;
+use App\Models\ProductStock;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -86,6 +87,36 @@ test('authorized Bali admins can create catalog products and other admins cannot
     $this->actingAs($factoryAdmin)->get(route('products.index'))->assertForbidden();
 });
 
+test('catalog list renders PB and PF stock balances separately from the product master list', function () {
+    $admin = User::factory()->admin()->create([
+        'accessible_menus' => ['products'],
+    ]);
+    $product = Product::factory()->create(['name' => 'Catalog Stock Chair']);
+
+    foreach ([
+        [User::UNIT_BALI, ProductStock::STAGE_RAW, 3],
+        [User::UNIT_BALI, ProductStock::STAGE_FINISHED, 4],
+        [User::UNIT_FACTORY, ProductStock::STAGE_RAW, 5],
+        [User::UNIT_FACTORY, ProductStock::STAGE_FINISHED, 6],
+    ] as [$businessUnit, $stockStage, $quantity]) {
+        ProductStock::create([
+            'product_id' => $product->id,
+            'business_unit' => $businessUnit,
+            'stock_stage' => $stockStage,
+            'quantity' => $quantity,
+        ]);
+    }
+
+    $this->actingAs($admin)
+        ->get(route('products.index'))
+        ->assertSeeText('master semua produk')
+        ->assertSeeText('Stock Produk')
+        ->assertSeeText('PB · Mentah 3')
+        ->assertSeeText('PB · Finishing 4')
+        ->assertSeeText('PF · Mentah 5')
+        ->assertSeeText('PF · Finishing 6');
+});
+
 test('product catalog details display the factory mockup saved by PF', function () {
     Storage::fake('public');
     $admin = User::factory()->admin()->create([
@@ -105,6 +136,67 @@ test('product catalog details display the factory mockup saved by PF', function 
     $this->get(route('products.edit', $product))
         ->assertSeeText('Mockup PF (gambar kedua)')
         ->assertSee(asset('storage/'.$factoryMockupPath), false);
+});
+
+test('catalog product details show all data including both reference images and stock balances', function () {
+    Storage::fake('public');
+    $owner = User::factory()->owner()->create();
+    $category = Category::factory()->create(['name' => 'Kursi Premium']);
+    $imagePaths = [
+        'catalog/products/detail-chair.jpg',
+        'catalog/mockups/detail-chair-pb.jpg',
+        'catalog/mockups/detail-chair-pb-side.jpg',
+        'catalog/mockups/detail-chair-pf.jpg',
+    ];
+    $product = Product::factory()->create([
+        'name' => 'Detail Chair',
+        'sku' => 'DETAIL-CHAIR',
+        'category_id' => $category->id,
+        'price' => 125000,
+        'factory_sale_price' => 80000,
+        'dimensions' => '10x20x30',
+        'colors' => ['Jati'],
+        'image' => $imagePaths[0],
+        'mockup' => $imagePaths[1],
+        'mockups' => [$imagePaths[1], $imagePaths[2]],
+        'factory_mockup' => $imagePaths[3],
+    ]);
+
+    foreach ($imagePaths as $imagePath) {
+        Storage::disk('public')->put($imagePath, 'product image');
+    }
+
+    foreach ([
+        [User::UNIT_BALI, ProductStock::STAGE_RAW, 3],
+        [User::UNIT_BALI, ProductStock::STAGE_FINISHED, 4],
+        [User::UNIT_FACTORY, ProductStock::STAGE_RAW, 5],
+        [User::UNIT_FACTORY, ProductStock::STAGE_FINISHED, 6],
+    ] as [$businessUnit, $stockStage, $quantity]) {
+        ProductStock::create([
+            'product_id' => $product->id,
+            'business_unit' => $businessUnit,
+            'stock_stage' => $stockStage,
+            'quantity' => $quantity,
+        ]);
+    }
+
+    $this->actingAs($owner)
+        ->get(route('products.show', $product))
+        ->assertSeeText('Detail Chair')
+        ->assertSeeText('DETAIL-CHAIR')
+        ->assertSeeText('Kursi Premium')
+        ->assertSeeText('Rp 125.000')
+        ->assertSeeText('Rp 80.000')
+        ->assertSeeText('10x20x30')
+        ->assertSeeText('Jati')
+        ->assertSeeText('PB · Mentah 3')
+        ->assertSeeText('PB · Finishing 4')
+        ->assertSeeText('PF · Mentah 5')
+        ->assertSeeText('PF · Finishing 6')
+        ->assertSee(asset('storage/'.$imagePaths[0]), false)
+        ->assertSee(asset('storage/'.$imagePaths[1]), false)
+        ->assertSee(asset('storage/'.$imagePaths[2]), false)
+        ->assertSee(asset('storage/'.$imagePaths[3]), false);
 });
 
 test('catalog edit prices omit trailing zero decimals for whole rupiah values', function () {
@@ -173,7 +265,7 @@ test('orders use the selected catalog SKU by default and allow an optional overr
 
     $this->actingAs($admin)
         ->get(route('orders.create'))
-        ->assertSee('SKU (opsional)', false)
+        ->assertSee('aria-label="SKU produk (opsional)"', false)
         ->assertSee('CHAIR-CATALOG-001')
         ->assertSee('name="items[${productIndex}][sku]"', false);
 
@@ -305,8 +397,12 @@ test('order product selectors include historical products and colors alongside c
 });
 
 test('changing a catalog product color on an order creates a separate catalog variant', function () {
+    Storage::fake('public');
     $admin = User::factory()->admin()->create();
     $category = Category::factory()->create();
+    Storage::disk('public')->put('catalog/products/color-variant-chair.jpg', 'main photo');
+    Storage::disk('public')->put('catalog/mockups/color-variant-chair-pb.jpg', 'PB image');
+    Storage::disk('public')->put('catalog/mockups/color-variant-chair-pf.jpg', 'PF image');
     $product = Product::factory()
         ->for($category)
         ->create([
@@ -314,6 +410,10 @@ test('changing a catalog product color on an order creates a separate catalog va
             'price' => 150000,
             'dimensions' => null,
             'colors' => ['Oak'],
+            'image' => 'catalog/products/color-variant-chair.jpg',
+            'mockup' => 'catalog/mockups/color-variant-chair-pb.jpg',
+            'mockups' => ['catalog/mockups/color-variant-chair-pb.jpg'],
+            'factory_mockup' => 'catalog/mockups/color-variant-chair-pf.jpg',
         ]);
     $guest = Guest::create(['name' => 'Color Variant Guest']);
     $order = Order::create([
@@ -373,10 +473,119 @@ test('changing a catalog product color on an order creates a separate catalog va
         ->and($variant->colors)->toBe(['Ivory'])
         ->and($variant->dimensions)->toBe('10x20x30')
         ->and($variant->image)->toBeNull()
+        ->and($variant->mockupPaths())->toHaveCount(1)
+        ->and($variant->mockupPaths()[0])->not->toBe('catalog/mockups/color-variant-chair-pb.jpg')
+        ->and($variant->factory_mockup)->not->toBe('catalog/mockups/color-variant-chair-pf.jpg')
         ->and($item->fresh()->product_id)->toBe($variant->id)
         ->and($item->fresh()->dimensions)->toBe('10x20x30')
         ->and($item->fresh()->color)->toBe('Ivory')
-        ->and($item->fresh()->status)->toBe('None');
+        ->and($item->fresh()->status)->toBe('Produksi');
+    Storage::disk('public')->assertExists($variant->mockupPaths()[0]);
+    Storage::disk('public')->assertExists($variant->factory_mockup);
+});
+
+test('changing product dimensions creates a catalog product without inherited photos', function () {
+    Storage::fake('public');
+    $admin = User::factory()->admin()->create();
+    $category = Category::factory()->create();
+    $product = Product::factory()
+        ->for($category)
+        ->create([
+            'name' => 'Dimension Variant Chair',
+            'dimensions' => '10x20x30',
+            'colors' => ['Natural'],
+            'image' => 'catalog/products/dimension-chair.jpg',
+            'mockup' => 'catalog/mockups/dimension-chair-pb.jpg',
+            'mockups' => ['catalog/mockups/dimension-chair-pb.jpg'],
+            'factory_mockup' => 'catalog/mockups/dimension-chair-pf.jpg',
+        ]);
+    $guest = Guest::create(['name' => 'Dimension Variant Guest']);
+    $order = Order::create([
+        'order_id' => 'DIMENSION-VARIANT-ORDER',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'guest_source' => 'Lokal',
+        'order_type' => 'Bali',
+        'total_order' => 150000,
+        'status' => 'None',
+    ]);
+    $item = $order->items()->create([
+        'product' => $product->name,
+        'product_id' => $product->id,
+        'category_id' => $category->id,
+        'dimensions' => '10x20x30',
+        'qty' => 1,
+        'price' => 150000,
+        'color' => 'Natural',
+        'source' => 'Order',
+        'status' => 'None',
+        'factory_status' => 'None',
+    ]);
+
+    $this->actingAs($admin)
+        ->put(route('orders.update', $order), [
+            'order_id' => $order->order_id,
+            'guest_id' => $guest->id,
+            'guest_name' => $guest->name,
+            'guest_source' => 'Lokal',
+            'order_type' => 'Bali',
+            'paid_amount' => 0,
+            'items' => [[
+                'id' => $item->id,
+                'product' => $product->name,
+                'product_id' => $product->id,
+                'category_id' => $category->id,
+                'dimensions' => '12x20x30',
+                'qty' => 1,
+                'price' => 150000,
+                'color' => 'Natural',
+                'source' => 'Order',
+                'status' => 'None',
+            ]],
+        ])
+        ->assertRedirect(route('orders.index'));
+
+    $variant = Product::query()
+        ->where('name', $product->name)
+        ->where('id', '!=', $product->id)
+        ->firstOrFail();
+
+    expect($variant->dimensions)->toBe('12x20x30')
+        ->and($variant->image)->toBeNull()
+        ->and($variant->mockupPaths())->toBe([])
+        ->and($variant->factory_mockup)->toBeNull()
+        ->and($item->fresh()->product_id)->toBe($variant->id);
+});
+
+test('new order cannot upload product photos before its detail page is available', function () {
+    $admin = User::factory()->admin()->create();
+    $category = Category::factory()->create();
+    $this->actingAs($admin)
+        ->get(route('orders.create'))
+        ->assertDontSee('name="items[${productIndex}][status_images][]"', false)
+        ->assertDontSee('name="items[${productIndex}][image]"', false);
+
+    $this->post(route('orders.store'), [
+        'order_id' => 'ORDER-IMAGE-REJECTED',
+        'guest_name' => 'Order Image Guest',
+        'guest_source' => 'Lokal',
+        'order_type' => 'Bali',
+        'items' => [[
+            'product' => 'Image Restricted Chair',
+            'category_id' => $category->id,
+            'dimensions' => '10x20x30',
+            'qty' => 1,
+            'price' => 100000,
+            'source' => 'Order',
+            'image' => UploadedFile::fake()->create('main-photo.jpg', 100, 'image/jpeg'),
+            'status_images' => [UploadedFile::fake()->create('status-photo.jpg', 100, 'image/jpeg')],
+        ]],
+    ])->assertSessionHasErrors([
+        'items.0.image',
+        'items.0.status_images',
+    ]);
+
+    $this->assertDatabaseMissing('orders', ['order_id' => 'ORDER-IMAGE-REJECTED']);
 });
 
 test('order mockups are saved to catalog while PF remains new until its own data is ready', function () {
@@ -801,6 +1010,44 @@ test('updating a catalog product preserves its photo when no replacement is uplo
     Storage::disk('public')->assertExists('catalog/products/sofa.jpg');
 });
 
+test('catalog reference images can only be changed through order details', function () {
+    Storage::fake('public');
+    $admin = User::factory()->admin()->create([
+        'accessible_menus' => ['products'],
+    ]);
+    $category = Category::factory()->create();
+    $product = Product::factory()
+        ->for($category)
+        ->create([
+            'name' => 'Reference Locked Chair',
+            'mockup' => 'catalog/mockups/reference-locked-pb.jpg',
+            'mockups' => ['catalog/mockups/reference-locked-pb.jpg'],
+            'factory_mockup' => 'catalog/mockups/reference-locked-pf.jpg',
+        ]);
+
+    $this->actingAs($admin)
+        ->get(route('products.edit', $product))
+        ->assertSeeText('Gambar 1 hanya dapat diubah melalui detail order.')
+        ->assertSeeText('Gambar 2 hanya dapat diubah melalui detail order.')
+        ->assertDontSee('name="mockups[]"', false)
+        ->assertDontSee('name="factory_mockup"', false);
+
+    $this->put(route('products.update', $product), [
+        'name' => $product->name,
+        'category_id' => $category->id,
+        'price' => '150,000',
+        'dimensions' => '10x20x30',
+        'mockups' => [UploadedFile::fake()->create('replacement-pb.jpg', 100, 'image/jpeg')],
+        'factory_mockup' => UploadedFile::fake()->create('replacement-pf.jpg', 100, 'image/jpeg'),
+    ])->assertSessionHasErrors([
+        'mockups',
+        'factory_mockup',
+    ]);
+
+    expect($product->fresh()->mockupPaths())->toBe(['catalog/mockups/reference-locked-pb.jpg'])
+        ->and($product->fresh()->factory_mockup)->toBe('catalog/mockups/reference-locked-pf.jpg');
+});
+
 test('rejects a catalog product id paired with a different order product name', function () {
     $admin = User::factory()->admin()->create();
     $product = Product::factory()->create(['name' => 'Catalog Product']);
@@ -862,27 +1109,28 @@ test('PB admins cannot view or change PF catalog prices while owners can', funct
 
     $this->actingAs($admin)
         ->get(route('products.edit', $product))
-        ->assertSeeText('Harga PB per unit')
-        ->assertDontSeeText('Harga PF per unit')
+        ->assertSeeText('Harga jual PB ke tamu per unit')
+        ->assertDontSeeText('Harga jual PF ke PB per unit')
         ->assertDontSee('name="factory_sale_price"', false);
 
     $this->put(route('products.update', $product), [
         'name' => $product->name,
         'category_id' => $category->id,
-        'price' => 125000,
+        'price' => 130000,
         'factory_sale_price' => 1,
         'dimensions' => '10x20x30',
     ])->assertRedirect(route('products.index'));
 
-    expect((float) $product->fresh()->factory_sale_price)->toBe(40000.0);
+    expect((float) $product->fresh()->price)->toBe(130000.0)
+        ->and((float) $product->fresh()->factory_sale_price)->toBe(40000.0);
     $this->get(route('products.show', $product))
-        ->assertSeeText('Harga PB per unit')
-        ->assertDontSeeText('Harga PF per unit');
+        ->assertSeeText('Harga jual PB ke tamu per unit')
+        ->assertDontSeeText('Harga jual PF ke PB per unit');
 
     $owner = User::factory()->owner()->create();
     $this->actingAs($owner)
         ->get(route('products.edit', $product))
-        ->assertSeeText('Harga PF per unit')
+        ->assertSeeText('Harga jual PF ke PB per unit')
         ->assertSee('value="40,000"', false);
 });
 

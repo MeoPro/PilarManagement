@@ -1,16 +1,16 @@
 @extends('layouts.admin')
 
-@section('title', 'Daftar Order')
+@section('title', $completedOrdersView ? 'Daftar Selesai' : 'Daftar Order')
 
 @section('content')
     <div class="page-heading">
         <div>
-            <p class="page-eyebrow">Penjualan</p>
-            <h1>Orders</h1>
-            <p>Track and manage customer orders.</p>
+            <p class="page-eyebrow">{{ $completedOrdersView ? 'Orderan / Arsip' : 'Penjualan' }}</p>
+            <h1>{{ $completedOrdersView ? 'Daftar Selesai' : 'Orders' }}</h1>
+            <p>{{ $completedOrdersView ? 'Order yang sudah selesai.' : 'Track and manage customer orders.' }}</p>
         </div>
         <div class="order-list-header-actions">
-            @if($canManageSales)
+            @if($canManageSales && ! $completedOrdersView)
                 <a href="{{ route('orders.export', array_filter(['search' => $search, 'order_type' => $orderType])) }}" class="btn">
                     <x-layout.icon name="reports" />
                     Export
@@ -28,6 +28,7 @@
         <div class="error" role="alert">{{ session('error') }}</div>
     @endif
 
+    @unless($completedOrdersView)
     <section class="order-summary-grid" aria-label="Ringkasan order">
         @if($canManageSales)
             <article class="order-summary-card is-revenue">
@@ -67,9 +68,10 @@
             </article>
         @endif
     </section>
+    @endunless
 
     <section class="order-list-panel">
-        <form action="{{ route('orders.index') }}" method="GET" class="search-form orders-filter-form">
+        <form action="{{ route($completedOrdersView ? 'completed-orders.index' : 'orders.index') }}" method="GET" class="search-form orders-filter-form">
             <input type="search" name="search" value="{{ $search }}"
                 placeholder="{{ $canManageSales ? 'Search orders...' : 'Cari order atau produk...' }}"
                 aria-label="Cari order">
@@ -81,8 +83,19 @@
             </select>
 
             @if($canManageSales)
-                <select name="order_type" aria-label="Filter lokasi tujuan">
-                    <option value="">Semua Lokasi Tujuan</option>
+                @if($completedOrdersView)
+                    <select name="guest_source" aria-label="Filter sumber tamu">
+                        <option value="">Semua Sumber Tamu</option>
+                        @foreach($guestSources as $availableGuestSource)
+                            <option value="{{ $availableGuestSource }}" @selected($guestSource === $availableGuestSource)>
+                                {{ $availableGuestSource }}
+                            </option>
+                        @endforeach
+                    </select>
+                @endif
+
+                <select name="order_type" aria-label="Filter tujuan tamu">
+                    <option value="">Semua Tujuan Tamu</option>
                     @foreach($orderTypes as $availableOrderType)
                         <option value="{{ $availableOrderType }}" @selected($orderType === $availableOrderType)>
                             {{ $availableOrderType }}
@@ -93,12 +106,13 @@
 
             <button type="submit" class="btn primary">Cari</button>
 
-            @if($search !== '' || $orderType !== '' || $statusFilter !== '')
-                <a href="{{ route('orders.index') }}" class="btn">Reset</a>
+            @if($search !== '' || $orderType !== '' || $guestSource !== '' || $statusFilter !== '')
+                <a href="{{ route($completedOrdersView ? 'completed-orders.index' : 'orders.index') }}" class="btn">Reset</a>
             @endif
         </form>
 
-        <nav class="order-status-tabs" aria-label="Filter status order">
+        @unless($completedOrdersView)
+        <nav class="order-status-tabs employee-filter-tabs" aria-label="Filter status order">
             @foreach($statusTabs as $tab)
                 @php($tabCount = $tab['value'] === '' ? $allOrdersCount : (int) $statusCounts->get($tab['value'], 0))
                 @php($tabUrl = route('orders.index', array_filter([
@@ -109,7 +123,7 @@
                 ], fn ($value) => $value !== '' && $value !== null)))
                 <a
                     href="{{ $tabUrl }}"
-                    class="order-status-tab is-{{ $tab['class'] }} {{ $statusFilter === $tab['value'] ? 'is-active' : '' }}"
+                    class="order-status-tab employee-filter-tab is-{{ $tab['class'] }} {{ $statusFilter === $tab['value'] ? 'is-active' : '' }}"
                     @if($statusFilter === $tab['value']) aria-current="page" @endif
                 >
                     <span class="order-status-dot"></span>
@@ -118,6 +132,7 @@
                 </a>
             @endforeach
         </nav>
+        @endunless
 
         <div id="orders-filter-error" class="error" role="alert" hidden></div>
 
@@ -143,7 +158,7 @@
                         @forelse($orders as $order)
                             @php($statusClass = match($order->status) {
                                 'None' => 'pending',
-                                'Proses Produksi' => 'processing',
+                                'Proses Produksi', 'Produksi' => 'processing',
                                 'Service' => 'service',
                                 'Finishing' => 'finishing',
                                 'Packing' => 'packing',
@@ -152,10 +167,13 @@
                                 'Cancel' => 'cancelled',
                                 default => 'pending',
                             })
-                            @php($statusLabel = $order->status === 'None' ? 'New' : ($order->status === 'Proses Produksi' ? 'Processing' : ($order->status === 'Selesai' ? 'Completed' : ($order->status === 'Cancel' ? 'Cancelled' : $order->status))))
+                            @php($statusLabel = $order->status === 'None' ? 'New' : ($order->status === 'Selesai' ? 'Completed' : ($order->status === 'Cancel' ? 'Cancelled' : $order->status)))
                             <tr>
                                 <td>
                                     <a class="order-number" href="{{ route('orders.show', $order) }}">SPK {{ $order->order_id }}</a>
+                                    @if((int) $order->pending_cancellation_items_count > 0)
+                                        <span class="cancellation-list-badge" title="Ada {{ $order->pending_cancellation_items_count }} produk menunggu keputusan cancel" aria-label="Ada {{ $order->pending_cancellation_items_count }} produk menunggu keputusan cancel">!</span>
+                                    @endif
                                     <small class="order-date">{{ $order->created_at->format('M j, Y') }}</small>
                                 </td>
                                 <td>
@@ -190,7 +208,11 @@
                                     <small class="order-item-summary">Dibayar Rp {{ number_format($order->paid_amount, 0, '.', ',') }}</small>
                                     <small class="deadline-remaining">
                                         Sisa Rp {{ number_format($order->amount_remaining, 0, '.', ',') }}
-                                        · {{ $order->is_debt ? 'Hutang' : ($order->is_paid ? 'Lunas' : 'Belum lunas') }}
+                                        @if($order->is_debt)
+                                            · Hutang
+                                        @elseif($order->is_paid)
+                                            · Lunas
+                                        @endif
                                     </small>
                                 </td>
                                 <td>
@@ -200,12 +222,26 @@
                                     @endif
                                 </td>
                                 <td>
-                                    {{ $order->deadline?->format('M j, Y') ?? '-' }}
-                                    @if($order->deadline && $order->status !== 'Selesai')
-                                        @php($daysRemaining = (int) now(auth()->user()->timezone())->startOfDay()->diffInDays($order->deadline->copy()->startOfDay(), false))
-                                        <small class="deadline-remaining {{ $daysRemaining < 0 ? 'deadline-overdue' : '' }}">
-                                            {{ $daysRemaining > 0 ? $daysRemaining.' hari'.($daysRemaining >= 7 ? ' / '.intdiv($daysRemaining, 7).' minggu' : '').' tersisa' : ($daysRemaining === 0 ? 'Deadline hari ini' : 'Terlambat '.abs($daysRemaining).' hari') }}
-                                        </small>
+                                    @if($canManageSales && $order->is_debt)
+                                        {{ $order->payment_due_date?->format('M j, Y') ?? 'Tanggal tenggat belum tersedia' }}
+                                        @if($order->payment_due_days_remaining !== null)
+                                            <small class="deadline-remaining">Batas pelunasan</small>
+                                            <small class="deadline-remaining {{ $order->payment_due_days_remaining < 0 ? 'deadline-overdue' : '' }}">
+                                                {{ $order->payment_due_days_remaining > 0
+                                                    ? $order->payment_due_days_remaining.' hari tersisa'
+                                                    : ($order->payment_due_days_remaining === 0
+                                                        ? 'Deadline pelunasan hari ini'
+                                                        : 'Terlambat '.abs($order->payment_due_days_remaining).' hari') }}
+                                            </small>
+                                        @endif
+                                    @else
+                                        {{ $order->deadline?->format('M j, Y') ?? '-' }}
+                                        @if($order->deadline && $order->status !== 'Selesai')
+                                            @php($daysRemaining = (int) now(auth()->user()->timezone())->startOfDay()->diffInDays($order->deadline->copy()->startOfDay(), false))
+                                            <small class="deadline-remaining {{ $daysRemaining < 0 ? 'deadline-overdue' : '' }}">
+                                                {{ $daysRemaining > 0 ? $daysRemaining.' hari'.($daysRemaining >= 7 ? ' / '.intdiv($daysRemaining, 7).' minggu' : '').' tersisa' : ($daysRemaining === 0 ? 'Deadline hari ini' : 'Terlambat '.abs($daysRemaining).' hari') }}
+                                            </small>
+                                        @endif
                                     @endif
                                 </td>
                                 <td>
@@ -268,12 +304,12 @@
                         @forelse($orders as $order)
                             @php($factoryWorkStarted = $order->items->isNotEmpty()
                                 && $order->items->every(fn ($item) => filled($item->factory_status) && $item->factory_status !== 'None'))
-                            @php($factoryStatusLabel = ! $factoryWorkStarted
+                            @php($factoryStatusLabel = $order->status === 'None' || ! $factoryWorkStarted
                                 ? 'New'
-                                : ($order->status === 'None' ? 'Proses Produksi' : $order->status))
+                                : $order->status)
                             @php($factoryStatusClass = match($factoryStatusLabel) {
                                 'New' => 'pending',
-                                'Proses Produksi' => 'processing',
+                                'Proses Produksi', 'Produksi' => 'processing',
                                 'Service' => 'service',
                                 'Finishing' => 'finishing',
                                 'Packing' => 'packing',
@@ -285,6 +321,9 @@
                             <tr>
                                 <td>
                                     <a class="order-number" href="{{ route('orders.show', $order) }}">SPK {{ $order->order_id }}</a>
+                                    @if((int) $order->pending_cancellation_items_count > 0)
+                                        <span class="cancellation-list-badge" title="Ada {{ $order->pending_cancellation_items_count }} produk menunggu keputusan cancel" aria-label="Ada {{ $order->pending_cancellation_items_count }} produk menunggu keputusan cancel">!</span>
+                                    @endif
                                     <small class="order-date">{{ $order->created_at->format('M j, Y') }}</small>
                                 </td>
                                 <td>
@@ -296,14 +335,6 @@
                                                 +{{ $order->items_count - 2 }} lainnya
                                             @endif
                                         </small>
-                                        @foreach($order->items->take(2) as $item)
-                                            <small>
-                                                {{ $item->qty }} unit · {{ $item->overall_qty_completed }} dikerjakan
-                                                @if($item->factory_status === 'Distribusi')
-                                                    · Selesai di Factory
-                                                @endif
-                                            </small>
-                                        @endforeach
                                     @endif
                                 </td>
                                 <td>
@@ -317,7 +348,7 @@
                                 @endif
                                 <td>
                                     @if($factoryWorkflow)
-                                        <small><strong>{{ $order->factory_deadline?->format('d/m/Y') ?? 'Belum dimulai' }}</strong></small>
+                                        <small><strong>{{ $order->factory_deadline?->format('M d Y') ?? 'Belum dimulai' }}</strong></small>
                                         @if($order->factory_days_remaining !== null)
                                             <small>
                                                 @if($order->factory_days_remaining >= 0)
@@ -334,7 +365,7 @@
                                             </small>
                                         @endif
                                     @else
-                                        {{ $order->deadline?->format('d/m/Y') ?? '-' }}
+                                        {{ $order->deadline?->format('M d Y') ?? '-' }}
                                     @endif
                                 </td>
                                 <td>

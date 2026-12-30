@@ -191,24 +191,25 @@ test('revenue transaction details link to related records when the user has acce
         ->assertSee(route('materials.show', $material), false);
 });
 
-test('PF revenue transactions do not expose guest details', function () {
+test('factory revenue transactions hide guest details and use neutral order labels', function () {
     $this->travelTo('2026-11-18 10:00:00');
     $factoryAdmin = User::factory()->factoryAdmin()->create([
         'accessible_menus' => ['revenue'],
     ]);
     $order = Order::create([
-        'order_id' => 'PF-REVENUE-PRIVACY',
+        'order_id' => 'FACTORY-REVENUE-PRIVACY',
         'guest_name' => 'Private PF Guest Name',
         'total_order' => 100000,
         'status' => 'Proses Produksi',
     ]);
     $order->items()->create([
-        'product' => 'PF Revenue Product',
+        'product' => 'Factory Revenue Product',
         'qty' => 1,
         'price' => 50000,
         'source' => 'Order',
         'factory_sale_price' => 75000,
         'factory_handover_at' => '2026-11-18 10:00:00',
+        'pb_accepted_at' => '2026-11-18 10:30:00',
         'status' => 'Ready',
         'factory_status' => 'Proses Kirim',
     ]);
@@ -218,24 +219,78 @@ test('PF revenue transactions do not expose guest details', function () {
             'from' => '2026-11-01',
             'to' => '2026-11-30',
         ]))
-        ->assertSeeText('PF-REVENUE-PRIVACY')
-        ->assertSeeText('Pilar Bali')
-        ->assertDontSeeText('Private PF Guest Name');
+        ->assertSeeText('FACTORY-REVENUE-PRIVACY')
+        ->assertSeeText('Nilai order')
+        ->assertSeeText('Order produksi')
+        ->assertDontSeeText('Private PF Guest Name')
+        ->assertDontSeeText('PF')
+        ->assertDontSeeText('PB');
 });
 
-test('PF order value is shown separately from sales for quantities accepted by PB', function () {
+test('factory monthly order value does not depend on product acceptance', function () {
     $this->travelTo('2026-11-18 10:00:00');
     $factoryAdmin = User::factory()->factoryAdmin()->create([
         'accessible_menus' => ['revenue'],
     ]);
     $order = Order::create([
-        'order_id' => 'PF-ORDER-VALUE-VS-REALIZED',
+        'order_id' => 'FACTORY-MONTHLY-WAITING-ORDER',
+        'guest_name' => 'Private Acceptance Guest',
+        'total_order' => 100000,
+        'status' => 'Proses Produksi',
+    ]);
+    $item = $order->items()->create([
+        'product' => 'Waiting Acceptance Product',
+        'qty' => 1,
+        'price' => 50000,
+        'source' => 'Order',
+        'factory_sale_price' => 75000,
+        'factory_handover_at' => '2026-11-18 09:00:00',
+        'quality_good_quantity' => 1,
+        'status' => 'Ready',
+        'factory_status' => 'Proses Kirim',
+    ]);
+
+    $this->actingAs($factoryAdmin)
+        ->get(route('revenue.index', [
+            'from' => '2026-11-01',
+            'to' => '2026-11-30',
+        ]))
+        ->assertSeeText('Total order bulan ini')
+        ->assertSeeText('FACTORY-MONTHLY-WAITING-ORDER')
+        ->assertDontSeeText('PF')
+        ->assertDontSeeText('PB')
+        ->assertViewHas('factoryOrderValueTotal', 75000.0)
+        ->assertViewHas('factorySaleTotal', 0.0)
+        ->assertViewHas('totalIncoming', 0.0);
+
+    $item->update(['pb_accepted_at' => '2026-11-18 10:30:00']);
+
+    $this->get(route('revenue.index', [
+        'from' => '2026-11-01',
+        'to' => '2026-11-30',
+    ]))
+        ->assertSeeText('Total order bulan ini')
+        ->assertSeeText('FACTORY-MONTHLY-WAITING-ORDER')
+        ->assertDontSeeText('PF')
+        ->assertDontSeeText('PB')
+        ->assertViewHas('factoryOrderValueTotal', 75000.0)
+        ->assertViewHas('factorySaleTotal', 0.0)
+        ->assertViewHas('totalIncoming', 0.0);
+});
+
+test('factory monthly order value uses full quantity and excludes internal unit wording', function () {
+    $this->travelTo('2026-11-18 10:00:00');
+    $factoryAdmin = User::factory()->factoryAdmin()->create([
+        'accessible_menus' => ['revenue'],
+    ]);
+    $order = Order::create([
+        'order_id' => 'FACTORY-ORDER-VALUE-VS-REALIZED',
         'guest_name' => 'Private Guest',
         'total_order' => 500000,
         'status' => 'Proses Produksi',
     ]);
     $order->items()->create([
-        'product' => 'PF Revenue Product',
+        'product' => 'Factory Revenue Product',
         'qty' => 10,
         'price' => 50000,
         'source' => 'Order',
@@ -246,20 +301,36 @@ test('PF order value is shown separately from sales for quantities accepted by P
         'status' => 'Dalam Perjalanan',
         'factory_status' => 'Proses Kirim',
     ]);
+    Expense::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'description' => 'Factory monthly report expense',
+        'total' => 5000,
+        'occurred_at' => '2026-11-18',
+    ]);
 
     $this->actingAs($factoryAdmin)
         ->get(route('revenue.index', [
             'from' => '2026-11-01',
             'to' => '2026-11-30',
         ]))
-        ->assertSeeText('Nilai order PF ke PB')
-        ->assertSeeText('Penjualan PF ke PB')
-        ->assertSeeText('PF-ORDER-VALUE-VS-REALIZED')
+        ->assertSeeText('Total order bulan ini')
+        ->assertSeeText('FACTORY-ORDER-VALUE-VS-REALIZED')
+        ->assertSeeText('Harga jual per unit × seluruh jumlah pesanan bulan ini')
         ->assertDontSeeText('Private Guest')
+        ->assertDontSeeText('PF')
+        ->assertDontSeeText('PB')
         ->assertViewHas('factoryOrderValueTotal', 100000.0)
-        ->assertViewHas('factorySaleTotal', 40000.0)
-        ->assertViewHas('factoryNetRevenue', 40000.0)
-        ->assertViewHas('totalIncoming', 0.0);
+        ->assertViewHas('factorySaleTotal', 0.0)
+        ->assertViewHas('factoryNetRevenue', 95000.0)
+        ->assertViewHas('totalIncoming', 0.0)
+        ->assertViewHas('totalOutgoing', 5000.0);
+
+    $this->get(route('revenue.index', [
+        'from' => '2026-10-01',
+        'to' => '2026-10-31',
+    ]))
+        ->assertViewHas('factoryOrderValueTotal', 100000.0)
+        ->assertViewHas('totalOutgoing', 0.0);
 });
 
 test('revenue report only shows transactions from the active business unit', function () {

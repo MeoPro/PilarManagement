@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Category;
 use App\Models\Color;
 use App\Models\Product;
+use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -63,17 +64,8 @@ class ProductController extends Controller
             unset($rules['factory_sale_price']);
         }
         $validated = $request->validate($rules);
-        $imagePath = null;
-        $mockupPaths = $this->storeMockups($this->mockupFilesFromRequest($request));
-        $factoryMockupPath = $this->storeFactoryMockup($request);
+        $assets = $this->storeProductAssets($request);
         $sku = trim((string) ($validated['sku'] ?? ''));
-
-        if ($request->hasFile('image')) {
-            $imagePath = $request->file('image')->store('catalog/products', 'public');
-            if (! is_string($imagePath)) {
-                throw new RuntimeException('Foto produk gagal disimpan.');
-            }
-        }
 
         Product::create([
             'name' => trim($validated['name']),
@@ -85,15 +77,68 @@ class ProductController extends Controller
                 : null,
             'dimensions' => $validated['dimensions'],
             'colors' => $this->normalizeColors($validated['colors'] ?? []),
-            'image' => $imagePath,
-            'mockup' => $mockupPaths[0] ?? null,
-            'mockups' => $mockupPaths ?: null,
-            'factory_mockup' => $factoryMockupPath,
+            'image' => $assets['image'],
+            'mockup' => $assets['mockups'][0] ?? null,
+            'mockups' => $assets['mockups'] ?: null,
+            'factory_mockup' => $assets['factory_mockup'],
         ]);
 
         return redirect()
             ->route('products.index')
             ->with('success', 'Produk katalog berhasil ditambahkan.');
+    }
+
+    public function storeFromProductStock(Request $request): RedirectResponse
+    {
+        $user = $request->user();
+        $unit = $user->activeBusinessUnit();
+        abort_unless(
+            $user->canAccessMenu('product_stock')
+                && in_array($unit, [User::UNIT_FACTORY, User::UNIT_BALI], true)
+                && $user->canAccessUnit($unit),
+            403,
+        );
+
+        $priceField = $unit === User::UNIT_FACTORY ? 'factory_sale_price' : 'price';
+        if ($priceField === 'price') {
+            $this->normalizePrice($request);
+        } else {
+            $this->normalizeFactorySalePrice($request);
+        }
+        $this->normalizeDimensions($request);
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'dimensions' => ['required', 'string', 'max:100', 'regex:'.Product::DIMENSIONS_PATTERN],
+            'image' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'mockups' => ['nullable', 'array', 'max:1'],
+            'mockups.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'factory_mockup' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            $priceField => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999999999.99'],
+        ], [
+            'image.required' => 'Unggah foto utama produk.',
+        ]);
+        $assets = $this->storeProductAssets($request);
+
+        Product::create([
+            'name' => trim($validated['name']),
+            'sku' => null,
+            'category_id' => null,
+            'price' => $validated['price'] ?? null,
+            'factory_sale_price' => $unit === User::UNIT_FACTORY
+                ? ($validated['factory_sale_price'] ?? null)
+                : null,
+            'dimensions' => $validated['dimensions'],
+            'colors' => [],
+            'image' => $assets['image'],
+            'mockup' => $assets['mockups'][0] ?? null,
+            'mockups' => $assets['mockups'] ?: null,
+            'factory_mockup' => $assets['factory_mockup'],
+        ]);
+
+        return redirect()
+            ->route('product-stock.index', ['availability' => 'all'])
+            ->with('success', 'Produk berhasil ditambahkan ke katalog tanpa menambah stok.');
     }
 
     public function edit(Request $request, Product $product): View
@@ -107,11 +152,13 @@ class ProductController extends Controller
 
     public function show(Request $request, Product $product): View
     {
-        $product->load('category:id,name');
+        $product->load(['category:id,name', 'stockBalances']);
+        $fromProductStock = $request->routeIs('product-stock.products.show');
 
         return view('products.show', [
             'product' => $product,
             'showFactorySalePrice' => $request->user()->isOwner(),
+            'fromProductStock' => $fromProductStock,
         ]);
     }
 
@@ -123,10 +170,15 @@ class ProductController extends Controller
         }
         $this->normalizeDimensions($request);
         $rules = $this->validationRules();
+        $rules['mockups'] = ['prohibited'];
+        $rules['factory_mockup'] = ['prohibited'];
         if (! $request->user()->isOwner()) {
             unset($rules['factory_sale_price']);
         }
-        $validated = $request->validate($rules);
+        $validated = $request->validate($rules, [
+            'mockups.prohibited' => 'Gambar 1 hanya dapat diubah melalui detail order.',
+            'factory_mockup.prohibited' => 'Gambar 2 hanya dapat diubah melalui detail order.',
+        ]);
         $imagePath = $product->image;
         $previousImagePath = null;
         $mockupPaths = $product->mockupPaths();
@@ -262,6 +314,29 @@ class ProductController extends Controller
         }
 
         return $factoryMockupPath;
+    }
+
+    /**
+     * @return array{image: ?string, mockups: list<string>, factory_mockup: ?string}
+     */
+    private function storeProductAssets(Request $request): array
+    {
+        $mockupPaths = $this->storeMockups($this->mockupFilesFromRequest($request));
+        $factoryMockupPath = $this->storeFactoryMockup($request);
+        $imagePath = null;
+
+        if ($request->hasFile('image')) {
+            $imagePath = $request->file('image')->store('catalog/products', 'public');
+            if (! is_string($imagePath)) {
+                throw new RuntimeException('Foto produk gagal disimpan.');
+            }
+        }
+
+        return [
+            'image' => $imagePath,
+            'mockups' => $mockupPaths,
+            'factory_mockup' => $factoryMockupPath,
+        ];
     }
 
     /**

@@ -16,12 +16,15 @@
         <p class="message" role="status">{{ session('success') }}</p>
     @endif
 
-    <form action="{{ route('expenses.index') }}" method="GET" class="search-form orders-filter-form">
-        <label>Tanggal Mulai <input type="date" name="from" value="{{ $fromDate }}"></label>
-        <label>Sampai <input type="date" name="to" value="{{ $toDate }}"></label>
-        <label>
-            Kategori
-            <select name="category">
+    <form action="{{ route('expenses.index') }}" method="GET" class="search-form orders-filter-form expense-filter-form">
+        <label for="expense-filter-from">Tanggal mulai
+            <input id="expense-filter-from" type="date" name="from" value="{{ $fromDate }}">
+        </label>
+        <label for="expense-filter-to">Sampai
+            <input id="expense-filter-to" type="date" name="to" value="{{ $toDate }}">
+        </label>
+        <label for="expense-filter-category">Kategori
+            <select id="expense-filter-category" name="category">
                 <option value="">Semua kategori</option>
                 @foreach($categories as $category)
                     <option value="{{ $category }}" @selected($selectedCategory === $category)>{{ $category }}</option>
@@ -50,7 +53,7 @@
             <tbody>
                 @forelse($expenses as $expense)
                     <tr>
-                        <td>{{ $expense->occurred_at->format('d/m/Y') }}</td>
+                        <td>{{ $expense->occurred_at->format('M d Y') }}</td>
                         <td>{{ $expense->category }}</td>
                         <td>{{ $expense->description }}<small>{{ $expense->note ?? '' }}</small></td>
                         @if(auth()->user()->isOwner())

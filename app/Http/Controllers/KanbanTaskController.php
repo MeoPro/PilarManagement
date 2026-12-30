@@ -117,20 +117,10 @@ class KanbanTaskController extends Controller
         $validated = $request->validate([
             'status' => ['required', Rule::in(array_keys(KanbanTask::STATUSES))],
         ]);
-        if ($kanbanTask->status === $validated['status']) {
-            return $this->statusResponse($request, $kanbanTask->fresh(), null);
-        }
-
-        $photo = $request->validate([
-            'photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
-        ])['photo'];
-        $photoPath = $photo->store('kanban/status-changes', 'local');
-        if (! is_string($photoPath)) {
-            throw new RuntimeException('Foto perpindahan Kanban gagal disimpan.');
-        }
+        $photoPath = null;
 
         try {
-            $statusChange = DB::transaction(function () use ($kanbanTask, $validated, $request, $photoPath): ?KanbanTaskStatusChange {
+            $statusChange = DB::transaction(function () use ($kanbanTask, $validated, $request, &$photoPath): ?KanbanTaskStatusChange {
                 $task = KanbanTask::query()
                     ->lockForUpdate()
                     ->findOrFail($kanbanTask->id);
@@ -139,12 +129,39 @@ class KanbanTaskController extends Controller
                     return null;
                 }
 
+                $fromStatus = $task->status;
+                $isReopening = $fromStatus === 'selesai'
+                    && in_array($validated['status'], ['plan', 'proses'], true);
+                $requiresPhoto = ! $isReopening && $validated['status'] === 'selesai';
+                if ($isReopening) {
+                    $request->merge([
+                        'reason' => trim((string) $request->input('reason', '')),
+                    ]);
+                }
+
+                $transition = $request->validate([
+                    'photo' => [
+                        ...($requiresPhoto ? ['required'] : ['nullable']),
+                        'image',
+                        'mimes:jpg,jpeg,png,webp',
+                        'max:5120',
+                    ],
+                    'reason' => $isReopening
+                        ? ['required', 'string', 'max:1000']
+                        : ['nullable', 'string', 'max:1000'],
+                ]);
+                if ($requiresPhoto) {
+                    $photoPath = $transition['photo']->store('kanban/status-changes', 'local');
+                    if (! is_string($photoPath)) {
+                        throw new RuntimeException('Foto perpindahan Kanban gagal disimpan.');
+                    }
+                }
+
                 $nextPosition = KanbanTask::query()
                     ->where('assignee_id', $task->assignee_id)
                     ->whereDate('task_date', $task->task_date)
                     ->where('status', $validated['status'])
                     ->max('position');
-                $fromStatus = $task->status;
 
                 $task->update([
                     'status' => $validated['status'],
@@ -156,6 +173,7 @@ class KanbanTaskController extends Controller
                     'from_status' => $fromStatus,
                     'to_status' => $validated['status'],
                     'photo_path' => $photoPath,
+                    'reason' => $isReopening ? $transition['reason'] : null,
                     'changed_at' => now(),
                 ])->load('changedBy');
             });
@@ -165,10 +183,6 @@ class KanbanTaskController extends Controller
             }
 
             throw $exception;
-        }
-
-        if ($statusChange === null && $photoPath !== null && ! Storage::disk('local')->delete($photoPath)) {
-            throw new RuntimeException('Foto perpindahan Kanban gagal dibersihkan.');
         }
 
         return $this->statusResponse($request, $kanbanTask->fresh(), $statusChange);
@@ -338,15 +352,17 @@ class KanbanTaskController extends Controller
                 'task' => [
                     'id' => $kanbanTask->id,
                     'status' => $kanbanTask->status,
-                    'status_label' => KanbanTask::STATUSES[$kanbanTask->status],
+                    'status_label' => $kanbanTask->status_label,
+                    'is_reopened' => $kanbanTask->isReopened(),
                     'status_change' => $statusChange === null ? null : [
-                        'from_status_label' => KanbanTask::STATUSES[$statusChange->from_status],
-                        'to_status_label' => KanbanTask::STATUSES[$statusChange->to_status],
+                        'from_status_label' => KanbanTask::labelForStatus($statusChange->from_status),
+                        'to_status_label' => KanbanTask::labelForStatus($statusChange->to_status),
                         'changed_by' => $statusChange->changedBy?->name ?? 'Admin',
+                        'reason' => $statusChange->reason,
                         'changed_at' => $statusChange->changed_at
                             ->copy()
                             ->setTimezone($kanbanTask->assignee->timezone())
-                            ->format('d/m H:i'),
+                            ->format('M j H:i'),
                         'photo_url' => $statusChange->photo_path
                             ? route('kanban.status-changes.photo', $statusChange)
                             : null,
@@ -365,14 +381,17 @@ class KanbanTaskController extends Controller
             ? $kanbanTask->assignee->timezone()
             : $user->timezone();
         $localNow = now($assigneeTimezone);
-        $isCurrentTask = $kanbanTask->task_date->toDateString() === $localNow->toDateString();
+        $taskDate = $kanbanTask->task_date->toDateString();
+        $isCarryOverTask = $taskDate < $localNow->toDateString()
+            && in_array($kanbanTask->status, ['proses', 'belum_selesai'], true);
+        $isCurrentTask = $taskDate === $localNow->toDateString() || $isCarryOverTask;
 
         abort_unless(($user->isOwner() || $isAssignedAdmin) && $isCurrentTask, 403);
 
         if (! $user->isOwner()) {
             $isClosed = AdminAttendance::query()
                 ->where('user_id', $user->id)
-                ->whereDate('attendance_date', $kanbanTask->task_date->toDateString())
+                ->whereDate('attendance_date', $isCarryOverTask ? $localNow->toDateString() : $taskDate)
                 ->whereNotNull('checked_out_at')
                 ->exists();
             abort_if($isClosed || ! AdminAttendance::isBoardOpen($localNow), 403);

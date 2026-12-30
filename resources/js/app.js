@@ -1,10 +1,12 @@
 import './bootstrap';
 import './form-validation';
+import './flash-toasts';
 import './admin-user-menu-access';
 import './order-chat-reminders';
 import './order-comments';
 import './order-list-filter';
 import './order-product-rework';
+import './status-photo-preview';
 import './factory-order-forms';
 import './kanban-board';
 import './piecework-items';

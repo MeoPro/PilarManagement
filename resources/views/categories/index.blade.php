@@ -41,7 +41,7 @@
             </td>
 
             <td>
-                {{ $category->created_at->format('d M Y') }}
+                {{ $category->created_at->format('M j Y') }}
             </td>
 
             <td>

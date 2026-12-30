@@ -130,7 +130,7 @@
     @if(!$canCreateTask && $isCurrentTaskDate && !auth()->user()->isOwner() && !$isBoardClosed)
         <p class="message" role="status">Pengisian pertama dibuka pukul {{ str_replace(':', '.', $firstEntryWindows['morning']['start']) }}-{{ str_replace(':', '.', $firstEntryWindows['morning']['end']) }} atau {{ str_replace(':', '.', $firstEntryWindows['afternoon']['start']) }}-{{ str_replace(':', '.', $firstEntryWindows['afternoon']['end']) }} jika sesi pertama terlewat. Jika belum mengisi pada sesi aktif, kehadiran Kanban belum tercatat.</p>
     @elseif(!$isCurrentTaskDate)
-        <p class="message" role="status">Arsip tanggal {{ \Illuminate\Support\Carbon::parse($taskDate)->format('d/m/Y') }} bersifat hanya-baca.</p>
+        <p class="message" role="status">Arsip tanggal {{ \Illuminate\Support\Carbon::parse($taskDate)->format('M d Y') }} bersifat hanya-baca.</p>
     @endif
 
     <p class="kanban-error" role="alert" data-kanban-error hidden></p>
@@ -147,19 +147,22 @@
                     @foreach($columnTasks as $task)
                         @php($canManageTask = auth()->user()->isOwner() || (int) $task->assignee_id === auth()->id())
                         @php($canEditTask = $isCurrentTaskDate && $canManageTask && !$isBoardClosed)
+                        @php($boardStatus = $task->board_status)
                         <article
                             class="kanban-task-card"
                             data-kanban-task
                             @if($canEditTask)
                                 data-status-url="{{ route('kanban.tasks.status', $task) }}"
-                                data-status="{{ $task->status }}"
+                                data-status="{{ $boardStatus }}"
                                 draggable="true"
                             @else
                                 draggable="false"
                             @endif
                         >
                             <div class="kanban-task-heading">
-                                <span class="kanban-task-status-label">{{ $columns[$task->status] }}</span>
+                                <span @class(['kanban-task-status-label', 'is-reopened' => $task->isReopened()])>
+                                    {{ $task->status_label }}
+                                </span>
                                 @if($canEditTask)
                                     <form
                                         action="{{ route('kanban.tasks.destroy', $task) }}"
@@ -190,14 +193,17 @@
                                         @foreach($task->statusChanges as $statusChange)
                                             <li>
                                                 <span>
-                                                    {{ $columns[$statusChange->from_status] ?? $statusChange->from_status }}
+                                                    {{ \App\Models\KanbanTask::labelForStatus($statusChange->from_status) }}
                                                     &rarr;
-                                                    {{ $columns[$statusChange->to_status] ?? $statusChange->to_status }}
+                                                    {{ \App\Models\KanbanTask::labelForStatus($statusChange->to_status) }}
                                                 </span>
                                                 <small>
                                                     {{ $statusChange->changedBy?->name ?? 'Admin' }}
-                                                    · {{ $statusChange->changed_at->copy()->setTimezone($task->assignee->timezone())->format('d/m H:i') }}
+                                                    · {{ $statusChange->changed_at->copy()->setTimezone($task->assignee->timezone())->format('M j H:i') }}
                                                 </small>
+                                                @if($statusChange->reason)
+                                                    <span class="kanban-status-reason">Alasan: {{ $statusChange->reason }}</span>
+                                                @endif
                                                 @if($statusChange->photo_path)
                                                     <a href="{{ route('kanban.status-changes.photo', $statusChange) }}" target="_blank" rel="noopener">Lihat foto</a>
                                                 @endif
@@ -220,18 +226,19 @@
                                     <label class="sr-only" for="kanban-status-{{ $task->id }}">Pindahkan {{ $task->title }}</label>
                                     <select id="kanban-status-{{ $task->id }}" name="status" data-kanban-status>
                                         @foreach($columns as $optionStatus => $optionLabel)
-                                            <option value="{{ $optionStatus }}" @selected($task->status === $optionStatus)>{{ $optionLabel }}</option>
+                                            <option value="{{ $optionStatus }}" @selected($boardStatus === $optionStatus)>{{ $optionLabel }}</option>
                                         @endforeach
                                     </select>
-                                    <label class="kanban-photo-picker" for="kanban-photo-{{ $task->id }}" title="Pilih foto perpindahan">
+                                    <label class="kanban-photo-picker" for="kanban-photo-{{ $task->id }}" title="Pilih foto perpindahan" data-kanban-photo-picker hidden>
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                             <rect x="3" y="4" width="18" height="16" rx="2" />
                                             <circle cx="8.5" cy="9" r="1.5" />
                                             <path d="m21 15-5-5L5 20" />
                                         </svg>
                                         <span class="sr-only">Pilih foto perpindahan (wajib)</span>
-                                        <input id="kanban-photo-{{ $task->id }}" class="kanban-photo-input" type="file" name="photo" accept="image/jpeg,image/png,image/webp" aria-label="Foto perpindahan wajib" required>
+                                        <input id="kanban-photo-{{ $task->id }}" class="kanban-photo-input" type="file" name="photo" accept="image/jpeg,image/png,image/webp" aria-label="Foto perpindahan" data-kanban-photo>
                                     </label>
+                                    <input type="hidden" name="reason" value="" data-kanban-reason>
                                     <button class="btn" type="submit">Pindahkan</button>
                                 </form>
                             @endif
@@ -241,4 +248,17 @@
             </section>
         @endforeach
     </div>
+
+    <dialog class="kanban-reopen-dialog" data-kanban-reopen-dialog aria-labelledby="kanban-reopen-title">
+        <form method="dialog" data-kanban-reopen-form>
+            <h2 id="kanban-reopen-title">Alasan membuka kembali tugas</h2>
+            <p>Tulis alasan sebelum tugas dipindahkan kembali ke tahap sebelumnya.</p>
+            <label for="kanban-reopen-reason">Alasan</label>
+            <textarea id="kanban-reopen-reason" rows="4" maxlength="1000" required data-kanban-reopen-reason></textarea>
+            <div class="kanban-reopen-actions">
+                <button class="btn" type="button" data-kanban-reopen-cancel>Batal</button>
+                <button class="btn primary" type="submit" value="save">Simpan alasan</button>
+            </div>
+        </form>
+    </dialog>
 @endsection

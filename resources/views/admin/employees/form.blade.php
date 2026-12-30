@@ -70,8 +70,10 @@
 
         <label for="employee_type">Jenis kerja</label>
         <select id="employee_type" name="employee_type" required data-employee-type-select>
-            @foreach(['Harian', 'Borongan'] as $workType)
-                <option value="{{ $workType }}" @selected($employeeType === $workType)>{{ $workType }}</option>
+            @foreach(['Harian', 'Tukang', 'Borongan'] as $workType)
+                @if($workType !== 'Tukang' || auth()->user()->activeBusinessUnit() === \App\Models\User::UNIT_FACTORY)
+                    <option value="{{ $workType }}" @selected($employeeType === $workType)>{{ $workType }}</option>
+                @endif
             @endforeach
         </select>
         @error('employee_type')
@@ -98,12 +100,12 @@
             name="daily_wage"
             data-money-input
             data-daily-wage-field
-            value="{{ old('daily_wage', $employee->daily_wage !== null ? number_format((float) $employee->daily_wage, 0, '.', ',') : '') }}"
+            value="{{ $employeeType === 'Harian' ? old('daily_wage', $employee->daily_wage !== null ? number_format((float) $employee->daily_wage, 0, '.', ',') : '') : '' }}"
             @required($employeeType === 'Harian')
             @disabled($employeeType !== 'Harian')
             autocomplete="off"
         >
-        <small>Hanya untuk karyawan berjenis kerja Harian. Contoh: 100,000.</small>
+        <small>Hanya untuk karyawan Harian. Contoh: 100,000.</small>
 
         <label for="started_at">Awal mulai kerja</label>
         <input id="started_at" type="date" name="started_at" value="{{ old('started_at', $employee->started_at?->format('Y-m-d') ?? $localToday) }}" max="{{ $localToday }}" required>
@@ -116,6 +118,20 @@
                 </option>
             @endforeach
         </select>
+
+        <label for="inactive_reason">Alasan status Nonaktif</label>
+        <select id="inactive_reason" name="inactive_reason" aria-describedby="inactive-reason-help">
+            <option value="">Pilih alasan jika status menjadi Nonaktif</option>
+            @foreach(\App\Models\Employee::INACTIVE_REASONS as $reason => $label)
+                <option value="{{ $reason }}" @selected(old('inactive_reason', $employee->inactive_reason) === $reason)>
+                    {{ $label }}
+                </option>
+            @endforeach
+        </select>
+        <small id="inactive-reason-help">Berhenti dan Dipecat menambah hitungan karyawan keluar; Perubahan Data tidak.</small>
+        @error('inactive_reason')
+            <span class="form-error">{{ $message }}</span>
+        @enderror
 
         <div class="employee-form-actions">
             <button class="btn-primary" type="submit">{{ $isEditing ? 'Simpan Perubahan' : 'Simpan Karyawan' }}</button>

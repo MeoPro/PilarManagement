@@ -21,7 +21,7 @@
                     / target {{ $item->assignment?->target_quantity ?? '—' }}
                 @endif
                 · Rp {{ number_format((float) $item->unit_price, 0, ',', '.') }} / barang
-                · Deadline {{ $item->target_deadline->format('d/m/Y') }}
+                · Deadline {{ $item->target_deadline->format('M d Y') }}
             </li>
         @endforeach
         <li><strong>Total: Rp {{ number_format((float) $attendance->piecework_amount, 0, ',', '.') }}</strong></li>

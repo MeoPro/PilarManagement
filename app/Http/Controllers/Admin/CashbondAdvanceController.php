@@ -24,7 +24,9 @@ class CashbondAdvanceController extends Controller
         $localToday = now($user->timezone())->startOfDay();
         $validated = $request->validate([
             'business_unit' => ['nullable', 'in:bali,factory'],
+            'view' => ['nullable', 'in:debt,history'],
         ]);
+        $cashbondView = $validated['view'] ?? 'debt';
         $allowedUnits = $user->accessibleUnits();
         $canSelectUnit = ! $user->isOwner() && $user->canSelectBusinessUnit();
         $unitFilter = $canSelectUnit
@@ -35,22 +37,36 @@ class CashbondAdvanceController extends Controller
             $unitFilter = '';
         }
 
-        $employees = Employee::query()
-            ->whereIn('business_unit', $allowedUnits)
-            ->where('status', 'Aktif')
-            ->whereDate('started_at', '<=', $localToday->toDateString())
-            ->when($unitFilter !== '', fn ($query) => $query->where('business_unit', $unitFilter))
-            ->orderBy('full_name')
-            ->get(['id', 'full_name', 'business_unit', 'cashbond']);
-        $advances = CashbondAdvance::query()
-            ->with(['employee:id,full_name,business_unit', 'recordedBy:id,name'])
-            ->whereHas('employee', fn ($query) => $query
+        $employees = $cashbondView === 'debt'
+            ? Employee::query()
                 ->whereIn('business_unit', $allowedUnits)
-                ->when($unitFilter !== '', fn ($employeeQuery) => $employeeQuery->where('business_unit', $unitFilter)))
-            ->orderByDesc('advance_date')
-            ->orderByDesc('id')
-            ->paginate(30)
-            ->withQueryString();
+                ->where('status', 'Aktif')
+                ->whereDate('started_at', '<=', $localToday->toDateString())
+                ->when($unitFilter !== '', fn ($query) => $query->where('business_unit', $unitFilter))
+                ->orderBy('full_name')
+                ->get(['id', 'full_name', 'business_unit', 'cashbond'])
+            : collect();
+        $debtors = $cashbondView === 'debt'
+            ? Employee::query()
+                ->whereIn('business_unit', $allowedUnits)
+                ->when($unitFilter !== '', fn ($query) => $query->where('business_unit', $unitFilter))
+                ->where('cashbond', '>', 0)
+                ->orderByDesc('cashbond')
+                ->orderBy('full_name')
+                ->paginate(30)
+                ->withQueryString()
+            : null;
+        $advances = $cashbondView === 'history'
+            ? CashbondAdvance::query()
+                ->with(['employee:id,full_name,business_unit', 'recordedBy:id,name'])
+                ->whereHas('employee', fn ($query) => $query
+                    ->whereIn('business_unit', $allowedUnits)
+                    ->when($unitFilter !== '', fn ($employeeQuery) => $employeeQuery->where('business_unit', $unitFilter)))
+                ->orderByDesc('advance_date')
+                ->orderByDesc('id')
+                ->paginate(30)
+                ->withQueryString()
+            : null;
         $businessUnits = [
             User::UNIT_BALI => 'Pilar Bali',
             User::UNIT_FACTORY => 'Pilar Factory',
@@ -58,11 +74,13 @@ class CashbondAdvanceController extends Controller
 
         return view('admin.cashbond.index', compact(
             'employees',
+            'debtors',
             'advances',
             'businessUnits',
             'unitFilter',
             'canSelectUnit',
             'localToday',
+            'cashbondView',
         ));
     }
 

@@ -13,6 +13,7 @@ class KanbanTaskStatusChange extends Model
         'from_status',
         'to_status',
         'photo_path',
+        'reason',
         'changed_at',
     ];
 

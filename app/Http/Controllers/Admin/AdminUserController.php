@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\ActivityLog;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -38,10 +39,22 @@ class AdminUserController extends Controller
         $accessibleMenus = collect($menuOptions)
             ->only($user->accessible_menus ?? array_keys($menuOptions))
             ->values();
+        $attendances = $user->adminAttendances()
+            ->orderByDesc('attendance_date')
+            ->paginate(15, ['*'], 'attendance_page')
+            ->withQueryString();
+        $activityLogs = ActivityLog::query()
+            ->where('user_id', $user->id)
+            ->orderByDesc('occurred_at')
+            ->paginate(20, ['*'], 'activity_page')
+            ->withQueryString();
 
         return view('admin.users.show', [
             'admin' => $user,
             'accessibleMenus' => $accessibleMenus,
+            'profileUser' => $user,
+            'attendances' => $attendances,
+            'activityLogs' => $activityLogs,
         ]);
     }
 

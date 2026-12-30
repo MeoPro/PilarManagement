@@ -16,6 +16,12 @@
     @php
         $user = auth()->user();
         $activeBusinessUnit = $user->activeBusinessUnit();
+        $pendingCancellationAlertCount = ($user->canAccessMenu('orders') || $user->canAccessMenu('order_products'))
+            ? \App\Models\OrderItemCancellation::query()
+                ->where('decision', 'pending')
+                ->whereHas('orderItem.order', fn ($query) => $query->where('is_stock_order', false))
+                ->count()
+            : 0;
         $navigationGroups = [
             'Operasional' => [],
             'Absen' => [],
@@ -28,20 +34,27 @@
         $unitMenus = [
             'calendar' => ['group' => 'Operasional', 'label' => 'Kalender Order', 'route' => 'calendar.index', 'icon' => 'calendar', 'active' => 'calendar.index'],
             'orders' => ['group' => 'Orderan', 'label' => 'Daftar Order', 'route' => 'orders.index', 'icon' => 'orders', 'active' => 'orders.*'],
-            'revenue' => ['group' => 'Finance', 'label' => 'Omzet', 'route' => 'revenue.index', 'icon' => 'reports', 'active' => 'revenue.*'],
+            'revenue' => ['group' => 'Analisis', 'label' => 'Omzet', 'route' => 'revenue.index', 'icon' => 'reports', 'active' => 'revenue.*'],
             'products' => ['group' => 'Operasional', 'label' => 'Katalog Produk', 'route' => 'products.index', 'icon' => 'products', 'active' => 'products.*'],
             'product_stock' => ['group' => 'Operasional', 'label' => 'Stock Produk', 'route' => 'product-stock.index', 'icon' => 'products', 'active' => 'product-stock.*'],
-            'order_products' => ['group' => 'Orderan', 'label' => 'Produk Orderan', 'route' => 'order-products.index', 'icon' => 'orders', 'active' => 'order-products.*'],
-            'subcontractor_products' => ['group' => 'Operasional', 'label' => 'Produk Subcon', 'route' => 'subcontractor-products.index', 'icon' => 'subcontractors', 'active' => 'subcontractor-products.*'],
-            'subcontractors' => ['group' => 'Operasional', 'label' => 'Subkontraktor', 'route' => 'subcontractors.index', 'icon' => 'subcontractors', 'active' => 'subcontractors.*'],
+            'wood_stock' => ['group' => 'Operasional', 'label' => 'Stock Kayu', 'route' => 'wood-stocks.index', 'icon' => 'products', 'active' => 'wood-stocks.*'],
+            'stock_entries' => ['group' => 'Operasional', 'label' => 'SPK Stock', 'route' => 'stock-entries.index', 'icon' => 'products', 'active' => 'stock-entries.*'],
+            'order_products' => ['group' => 'Orderan', 'label' => $activeBusinessUnit === \App\Models\User::UNIT_BALI ? 'Produk Sampai' : 'Produk Orderan', 'route' => 'order-products.index', 'icon' => 'orders', 'active' => 'order-products.*'],
+            'subcontractor_products' => ['group' => 'Orderan', 'label' => 'Produk Subcon', 'route' => 'subcontractor-products.index', 'icon' => 'subcontractors', 'active' => 'subcontractor-products.*'],
+            'subcontractors' => ['group' => 'Operasional', 'label' => 'Subcon', 'route' => 'subcontractors.index', 'icon' => 'subcontractors', 'active' => 'subcontractors.*'],
             'materials' => ['group' => 'Operasional', 'label' => 'Material', 'route' => 'materials.index', 'icon' => 'categories', 'active' => 'materials.*'],
             'expenses' => ['group' => 'Finance', 'label' => 'Pengeluaran', 'route' => 'expenses.index', 'icon' => 'reports', 'active' => 'expenses.*'],
+            'stock_losses' => ['group' => 'Finance', 'label' => 'Kerugian', 'route' => 'stock-losses.index', 'icon' => 'reports', 'active' => 'stock-losses.*'],
             'employees' => ['group' => 'SDM & Relasi', 'label' => 'Karyawan', 'route' => 'admin.employees.index', 'icon' => 'employees', 'active' => 'admin.employees.*'],
             'guests' => ['group' => 'SDM & Relasi', 'label' => 'Daftar Tamu', 'route' => 'guests.index', 'icon' => 'guests', 'active' => 'guests.*'],
-            'performance' => ['group' => 'Analisis', 'label' => 'Peforma', 'route' => 'admin.performance.index', 'icon' => 'reports', 'active' => 'admin.performance.*'],
+            'performance' => ['group' => 'Analisis', 'label' => 'Performa', 'route' => 'admin.performance.index', 'icon' => 'reports', 'active' => 'admin.performance.*'],
         ];
 
         foreach ($unitMenus as $key => $menu) {
+            if ($key === 'wood_stock' && $activeBusinessUnit !== \App\Models\User::UNIT_FACTORY) {
+                continue;
+            }
+
             if ($user->isOwner()
                 && ! array_key_exists($key, \App\Models\User::menuOptionsForUnit($activeBusinessUnit))) {
                 continue;
@@ -54,27 +67,100 @@
             }
         }
 
+        if ($user->canAccessMenu('orders')) {
+            $navigationGroups['Orderan'][] = [
+                'key' => 'completed_orders',
+                'permission' => 'orders',
+                'label' => 'Daftar Selesai',
+                'route' => 'completed-orders.index',
+                'icon' => 'orders',
+                'active' => 'completed-orders.*',
+                'pinnable' => false,
+            ];
+        }
+
+        if ($user->canAccessMenu('order_products')
+            && $user->canAccessUnit(\App\Models\User::UNIT_FACTORY)
+            && (! $user->isOwner() || $activeBusinessUnit === \App\Models\User::UNIT_FACTORY)) {
+            $navigationGroups['Orderan'][] = [
+                'key' => 'process_shipping',
+                'permission' => 'order_products',
+                'label' => 'Proses Kirim',
+                'route' => 'process-shipping.index',
+                'icon' => 'orders',
+                'active' => 'process-shipping.*',
+                'pinnable' => false,
+            ];
+        }
+
+        if ($user->canAccessMenu('order_products')
+            && $user->canAccessUnit(\App\Models\User::UNIT_BALI)
+            && (! $user->isOwner() || $activeBusinessUnit === \App\Models\User::UNIT_BALI)) {
+            $navigationGroups['Orderan'][] = [
+                'key' => 'customer_shipping',
+                'permission' => 'order_products',
+                'label' => 'Proses Kirim',
+                'route' => 'customer-shipping.index',
+                'icon' => 'orders',
+                'active' => 'customer-shipping.*',
+                'pinnable' => false,
+            ];
+        }
+
         if ($user->canAccessMenu('attendance')) {
-            $navigationGroups['Absen'][] = [
-                'key' => 'attendance_daily',
-                'permission' => 'attendance',
-                'label' => 'Absensi Harian',
-                'route' => 'admin.attendance.index',
-                'parameters' => ['work_type' => 'Harian'],
-                'icon' => 'employees',
-                'active' => 'admin.attendance.index',
-                'active_query' => ['work_type' => 'Harian'],
-            ];
-            $navigationGroups['Absen'][] = [
-                'key' => 'attendance_piecework',
-                'permission' => 'attendance',
-                'label' => 'Absensi Borongan',
-                'route' => 'admin.attendance.index',
-                'parameters' => ['work_type' => 'Borongan'],
-                'icon' => 'employees',
-                'active' => 'admin.attendance.index',
-                'active_query' => ['work_type' => 'Borongan'],
-            ];
+            if ($activeBusinessUnit === \App\Models\User::UNIT_FACTORY) {
+                $navigationGroups['Absen'][] = [
+                    'key' => 'attendance_tukang',
+                    'permission' => 'attendance',
+                    'label' => 'Absensi Tukang',
+                    'route' => 'admin.attendance.index',
+                    'parameters' => ['work_type' => 'Tukang'],
+                    'icon' => 'employees',
+                    'active' => 'admin.attendance.index',
+                    'active_query' => ['work_type' => 'Tukang'],
+                ];
+                $navigationGroups['Absen'][] = [
+                    'key' => 'attendance_piecework',
+                    'permission' => 'attendance',
+                    'label' => 'Absensi Borongan',
+                    'route' => 'admin.attendance.index',
+                    'parameters' => ['work_type' => 'Borongan'],
+                    'icon' => 'employees',
+                    'active' => 'admin.attendance.index',
+                    'active_query' => ['work_type' => 'Borongan'],
+                ];
+                $navigationGroups['Absen'][] = [
+                    'key' => 'attendance_daily',
+                    'permission' => 'attendance',
+                    'label' => 'Absensi Harian',
+                    'route' => 'admin.attendance.index',
+                    'parameters' => ['work_type' => 'Harian'],
+                    'icon' => 'employees',
+                    'active' => 'admin.attendance.index',
+                    'active_query' => ['work_type' => 'Harian'],
+                ];
+            } else {
+                $navigationGroups['Absen'][] = [
+                    'key' => 'attendance_daily',
+                    'permission' => 'attendance',
+                    'label' => 'Absensi Harian',
+                    'route' => 'admin.attendance.index',
+                    'parameters' => ['work_type' => 'Harian'],
+                    'icon' => 'employees',
+                    'active' => 'admin.attendance.index',
+                    'active_query' => ['work_type' => 'Harian'],
+                ];
+                $navigationGroups['Absen'][] = [
+                    'key' => 'attendance_piecework',
+                    'permission' => 'attendance',
+                    'label' => 'Absensi Borongan',
+                    'route' => 'admin.attendance.index',
+                    'parameters' => ['work_type' => 'Borongan'],
+                    'icon' => 'employees',
+                    'active' => 'admin.attendance.index',
+                    'active_query' => ['work_type' => 'Borongan'],
+                ];
+            }
         }
 
         if ($user->canAccessMenu('employees')) {
@@ -85,10 +171,6 @@
                 'route' => 'admin.payroll.index',
                 'icon' => 'reports',
                 'active' => 'admin.payroll.index',
-                'children' => [
-                    ['label' => 'Gaji Harian', 'route' => 'admin.payroll.index', 'parameters' => ['salary_type' => 'Harian']],
-                    ['label' => 'Gaji Borongan', 'route' => 'admin.payroll.index', 'parameters' => ['salary_type' => 'Borongan']],
-                ],
             ];
             $navigationGroups['Finance'][] = [
                 'key' => 'cashbond',
@@ -227,6 +309,9 @@
                                     >
                                         <x-layout.icon :name="$item['icon']" />
                                         <span>{{ $item['label'] }}</span>
+                                        @if($pendingCancellationAlertCount > 0 && in_array($item['key'], ['orders', 'order_products'], true))
+                                            <span class="cancellation-menu-indicator" title="{{ $pendingCancellationAlertCount }} permintaan cancel menunggu keputusan PF" aria-label="{{ $pendingCancellationAlertCount }} permintaan cancel menunggu keputusan PF">!</span>
+                                        @endif
                                         @if(($item['unread'] ?? 0) > 0)
                                             <span
                                                 class="kanban-notification-indicator"
@@ -392,10 +477,10 @@
                     @else
                         <span class="timezone-label">{{ $user->timezoneLabel() }}</span>
                     @endif
-                    <div class="topbar-user">
+                    <a class="topbar-user" href="{{ route('admin.profile') }}" aria-label="Buka profil saya" title="Profil saya">
                         <span class="user-avatar">{{ mb_substr(auth()->user()->name, 0, 1) }}</span>
                         <span class="topbar-user-name">{{ auth()->user()->name }} · {{ $user->isOwner() ? $user->activeBusinessUnitLabel() : $user->businessUnitLabel() }}</span>
-                    </div>
+                    </a>
                     <form action="{{ route('logout') }}" method="POST">
                         @csrf
                         <button class="logout-button" type="submit">Keluar</button>
@@ -404,6 +489,12 @@
             </header>
 
             <main class="page-container">
+                @if(session('success'))
+                    <div class="flash-toast" data-flash-toast role="status" aria-live="polite" aria-atomic="true">
+                        <span data-flash-toast-message>{{ session('success') }}</span>
+                        <button type="button" data-flash-toast-dismiss aria-label="Tutup notifikasi">&times;</button>
+                    </div>
+                @endif
                 @yield('content')
             </main>
 

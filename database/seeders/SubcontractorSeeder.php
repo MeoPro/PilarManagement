@@ -13,7 +13,7 @@ class SubcontractorSeeder extends Seeder
     public function run(): void
     {
         Subcontractor::firstOrCreate(
-            ['name' => 'Contoh Subkontraktor'],
+            ['name' => 'Contoh Subcon'],
             [
                 'phone' => '081234567890',
                 'email' => 'subcon@example.com',

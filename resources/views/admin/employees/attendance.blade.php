@@ -1,12 +1,13 @@
 @extends('layouts.admin')
 
-@section('title', 'Riwayat Absensi')
+@section('title', 'Profil Karyawan')
 
 @section('content')
+    <div class="employee-profile-page">
     <div class="page-heading">
         <div>
             <p class="page-eyebrow">Operasional</p>
-            <h1>Riwayat Absensi: {{ $employee->full_name }}</h1>
+            <h1>Profil Karyawan: {{ $employee->full_name }}</h1>
         </div>
         <div class="order-list-header-actions">
             @if(auth()->user()->canAccessMenu('employees'))
@@ -26,12 +27,54 @@
         <p class="error" role="alert">{{ $errors->first() }}</p>
     @endif
 
-    <section class="attendance-year-summary employee-cashbond-summary">
-        <div>
-            <span>Cashbond (sisa hutang)</span>
-            <strong>Rp {{ number_format((float) $employee->cashbond, 0, ',', '.') }}</strong>
-        </div>
-        <small>Saldo cashbond karyawan yang masih belum dibayar.</small>
+    <p class="dashboard-section-title">Ringkasan {{ $profileStats['month_label'] }}</p>
+    <section class="order-summary-grid employee-profile-summary" aria-label="Ringkasan profil karyawan">
+        <article class="order-summary-card is-orders">
+            <span>Hari masuk bulan ini</span>
+            <strong>{{ number_format($profileStats['attendance_days']) }}</strong>
+            <x-layout.icon name="employees" class="order-summary-icon" />
+        </article>
+        <article class="order-summary-card is-completed">
+            <span>Total poin (sepanjang masa)</span>
+            <strong>{{ number_format($profileStats['points']) }}</strong>
+            <small>
+                Hadir +{{ $profileStats['point_present_count'] }}
+                · Tugas cepat +{{ $profileStats['point_early_task_count'] * 2 }}
+                · Alpa -{{ $profileStats['point_absent_count'] }}
+                · Rusak -{{ $profileStats['point_damage_quantity'] * 2 }}
+            </small>
+            <x-layout.icon name="dashboard" class="order-summary-icon" />
+        </article>
+        <article class="order-summary-card is-revenue">
+            <span>Gaji bulan ini</span>
+            <strong>Rp {{ number_format($profileStats['monthly_salary'], 0, ',', '.') }}</strong>
+            <x-layout.icon name="reports" class="order-summary-icon" />
+        </article>
+        <article class="order-summary-card is-completed">
+            <span>Gaji sudah dibayar</span>
+            <strong>Rp {{ number_format($profileStats['salary_paid'], 0, ',', '.') }}</strong>
+            <x-layout.icon name="reports" class="order-summary-icon" />
+        </article>
+        <article class="order-summary-card is-pending">
+            <span>Total gaji belum dibayar</span>
+            <strong>Rp {{ number_format($profileStats['salary_due'], 0, ',', '.') }}</strong>
+            <x-layout.icon name="reports" class="order-summary-icon" />
+        </article>
+        <article class="order-summary-card is-pending">
+            <span>Cashbond tersisa</span>
+            <strong>Rp {{ number_format($profileStats['cashbond_balance'], 0, ',', '.') }}</strong>
+            <x-layout.icon name="reports" class="order-summary-icon" />
+        </article>
+        <article class="order-summary-card is-completed">
+            <span>Cashbond dibayar bulan ini</span>
+            <strong>Rp {{ number_format($profileStats['cashbond_paid'], 0, ',', '.') }}</strong>
+            <x-layout.icon name="reports" class="order-summary-icon" />
+        </article>
+        <article class="order-summary-card is-orders">
+            <span>Lembur bulan ini</span>
+            <strong>{{ number_format($profileStats['overtime_hours'], 2, ',', '.') }} jam</strong>
+            <x-layout.icon name="calendar" class="order-summary-icon" />
+        </article>
     </section>
 
     <div class="table-wrapper">
@@ -54,7 +97,7 @@
             <tbody>
                 @forelse($attendances as $attendance)
                     <tr>
-                        <td>{{ $attendance->attendance_date->format('d/m/Y') }}</td>
+                        <td>{{ $attendance->attendance_date->format('M d Y') }}</td>
                         <td>{{ $attendance->session === 'morning' ? 'Sesi 1' : 'Sesi 2' }}</td>
                         <td>
                             <strong class="attendance-status-pill attendance-status-{{ strtolower($attendance->attendance_status) }}">
@@ -72,8 +115,9 @@
                             @forelse($attendance->pieceworkItems as $item)
                                 <div>
                                     {{ $item->product_name }} × {{ $item->quantity }}
+                                    · Kualitas: {{ $item->quality_result ?? '-' }}
                                     · Rp {{ number_format((float) $item->line_total, 0, ',', '.') }}
-                                    · Deadline {{ $item->target_deadline->format('d/m/Y') }}
+                                    · Deadline {{ $item->target_deadline->format('M d Y') }}
                                 </div>
                             @empty
                                 <span class="muted">-</span>
@@ -131,9 +175,11 @@
 
     <section class="page-section">
         <div class="page-heading">
-            <div>
-                <p class="page-eyebrow">Daftar pekerjaan</p>
-                <h2>Borongan Berjalan</h2>
+            <div class="employee-piecework-heading">
+                <div class="employee-piecework-title">
+                    <h2>Borongan Berjalan</h2>
+                    <span class="employee-piecework-count">{{ $pieceworkAssignments->total() }} tugas aktif</span>
+                </div>
             </div>
             @if(auth()->user()->canAccessMenu('attendance'))
                 <a
@@ -144,9 +190,16 @@
                 </a>
             @endif
         </div>
-        <p class="muted">Borongan Berjalan ({{ $pieceworkAssignments->total() }})</p>
         <div class="table-wrapper">
-            <table>
+            <table class="employee-piecework-active-table">
+                <colgroup>
+                    <col class="employee-piecework-product-column">
+                    <col class="employee-piecework-order-column">
+                    <col class="employee-piecework-progress-column">
+                    <col class="employee-piecework-deadline-column">
+                    <col class="employee-piecework-status-column">
+                    <col class="employee-piecework-actions-column">
+                </colgroup>
                 <thead>
                     <tr>
                         <th>Produk / tugas</th>
@@ -162,69 +215,33 @@
                         @php($completedQuantity = (int) $assignment->completed_quantity)
                         @php($alreadyProduced = (int) ($assignment->produced_quantity ?? 0))
                         @php($remainingQuantity = max((int) $assignment->target_quantity - $alreadyProduced - $completedQuantity - (int) $assignment->cancelled_quantity, 0))
+                        @php($deadlineDaysRemaining = today($timezone)->diffInDays($assignment->target_deadline->toDateString(), false))
                         <tr>
-                            <td>{{ $assignment->product_name }}</td>
+                            <td class="employee-piecework-product">{{ $assignment->product_name }}</td>
                             <td>{{ $assignment->orderItem?->order?->order_id ? '#'.$assignment->orderItem->order->order_id : '-' }}</td>
                             <td>
                                 {{ $alreadyProduced + $completedQuantity }} / {{ $assignment->target_quantity }} selesai
                                 · {{ $assignment->cancelled_quantity }} dibatalkan
                                 · {{ $remainingQuantity }} tersisa
                             </td>
-                            <td>{{ $assignment->target_deadline->format('d/m/Y') }}</td>
+                            <td>{{ $assignment->target_deadline->format('M d Y') }}</td>
                             <td>
-                                Berjalan
+                                <span @class([
+                                    'employee-piecework-status',
+                                    'employee-piecework-status-urgent' => $deadlineDaysRemaining <= 2,
+                                ])>Berjalan</span>
                                 @if($assignment->completion_note)
                                     <small>Catatan selesai: {{ $assignment->completion_note }}</small>
                                 @endif
                                 @if($assignment->cancellation_note)
                                     <small>Alasan batal: {{ $assignment->cancellation_note }}</small>
                                 @endif
+                                @if($assignment->cancellation_reason_label)
+                                    <small>Jenis pembatalan: {{ $assignment->cancellation_reason_label }}</small>
+                                @endif
                             </td>
-                            <td>
-                                <details>
-                                    <summary class="btn">Edit tugas</summary>
-                                    <form
-                                        action="{{ route('admin.piecework-assignments.update', $assignment) }}"
-                                        method="POST"
-                                        class="piecework-assignment-edit-form"
-                                    >
-                                        @csrf
-                                        @method('PATCH')
-                                        @if($employee->business_unit === \App\Models\User::UNIT_BALI)
-                                            <label>
-                                                <span>Nama barang / tugas</span>
-                                                <input type="text" name="product_name" value="{{ $assignment->product_name }}" maxlength="255" required>
-                                            </label>
-                                        @endif
-                                        <label>
-                                            <span>Jumlah target</span>
-                                            <input
-                                                type="number"
-                                                name="target_quantity"
-                                                min="{{ max($alreadyProduced + $completedQuantity + (int) $assignment->cancelled_quantity, 1) }}"
-                                                value="{{ $assignment->target_quantity }}"
-                                                required
-                                            >
-                                        </label>
-                                        <label>
-                                            <span>Harga per barang</span>
-                                            <input
-                                                type="text"
-                                                name="unit_price"
-                                                value="{{ $assignment->unit_price ?? '' }}"
-                                                inputmode="decimal"
-                                                data-money-input
-                                                autocomplete="off"
-                                                required
-                                            >
-                                        </label>
-                                        <label>
-                                            <span>Deadline</span>
-                                            <input type="date" name="target_deadline" value="{{ $assignment->target_deadline->toDateString() }}" required>
-                                        </label>
-                                        <button type="submit" class="btn">Simpan perubahan</button>
-                                    </form>
-                                </details>
+                            <td class="employee-piecework-actions-cell">
+                                <div class="employee-piecework-actions">
                                 @if($remainingQuantity > 0)
                                     <button
                                         type="button"
@@ -236,6 +253,21 @@
                                     >
                                         Batalkan tugas
                                     </button>
+                                    @if($employee->employee_type === 'Borongan'
+                                        || ($employee->business_unit === \App\Models\User::UNIT_FACTORY
+                                            && $employee->employee_type === 'Tukang'
+                                            && $assignment->order_item_id !== null))
+                                        <button
+                                            type="button"
+                                            class="btn"
+                                            data-piecework-action="damage"
+                                            data-piecework-url="{{ route('admin.piecework-assignments.damage', $assignment) }}"
+                                            data-piecework-product="{{ $assignment->product_name }}"
+                                            data-piecework-remaining="{{ $remainingQuantity }}"
+                                        >
+                                            Rusak
+                                        </button>
+                                    @endif
                                 @endif
                                 <button
                                     type="button"
@@ -247,6 +279,7 @@
                                 >
                                     Selesaikan tugas
                                 </button>
+                                </div>
                             </td>
                         </tr>
                     @empty
@@ -261,9 +294,45 @@
 
     <section class="page-section">
         <div class="page-heading">
-            <div>
-                <p class="page-eyebrow">Produksi tanpa absensi</p>
-                <h2>Riwayat Borongan</h2>
+            <div class="employee-piecework-title">
+                <h2>Produk Rusak</h2>
+                <span class="employee-piecework-count">{{ $damageEvents->total() }} catatan</span>
+            </div>
+        </div>
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Waktu</th>
+                        <th>SPK</th>
+                        <th>Produk / tugas</th>
+                        <th>Keterangan</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($damageEvents as $damageEvent)
+                        <tr>
+                            <td>{{ $damageEvent->occurred_at->copy()->setTimezone($timezone)->format('M d Y H:i') }}</td>
+                            <td>{{ $damageEvent->order?->order_id ? '#'.$damageEvent->order->order_id : '-' }}</td>
+                            <td>{{ $damageEvent->product_name }}</td>
+                            <td>{{ $damageEvent->note ?: 'Dicatat untuk penilaian karyawan.' }}</td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="4">Belum ada catatan produk rusak.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+        {{ $damageEvents->links() }}
+    </section>
+
+    <section class="page-section">
+        <div class="page-heading">
+            <div class="employee-profile-history-heading">
+                <div class="employee-piecework-title">
+                    <h2>Riwayat Borongan</h2>
+                    <span class="employee-piecework-count">{{ $pieceworkHistoryItems->total() }} hasil</span>
+                </div>
                 <p class="muted">Hanya hasil yang sudah selesai. Produk yang masih berjalan tersedia di bagian Borongan Berjalan.</p>
             </div>
         </div>
@@ -274,6 +343,7 @@
                         <th>Tanggal</th>
                         <th>Barang / jasa</th>
                         <th>Jumlah</th>
+                        <th>Kualitas</th>
                         <th>Harga satuan</th>
                         <th>Total</th>
                         <th>Deadline tugas</th>
@@ -283,12 +353,13 @@
                 <tbody>
                     @forelse($pieceworkHistoryItems as $item)
                         <tr>
-                            <td>{{ $item->created_at->copy()->setTimezone(auth()->user()->timezone())->format('d/m/Y') }}</td>
+                            <td>{{ $item->created_at->copy()->setTimezone(auth()->user()->timezone())->format('M d Y') }}</td>
                             <td>{{ $item->product_name }}</td>
                             <td>{{ $item->quantity }}</td>
+                            <td>{{ $item->quality_result ?? '-' }}</td>
                             <td>Rp {{ number_format((float) $item->unit_price, 0, ',', '.') }}</td>
                             <td>Rp {{ number_format((float) $item->line_total, 0, ',', '.') }}</td>
-                            <td>{{ $item->target_deadline->format('d/m/Y') }}</td>
+                            <td>{{ $item->target_deadline->format('M d Y') }}</td>
                             <td>
                                 @if($item->piecework_assignment_id === null && $item->order_item_id === null)
                                     <details>
@@ -344,7 +415,7 @@
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="7">Belum ada hasil Borongan tanpa absensi.</td></tr>
+                        <tr><td colspan="8">Belum ada hasil Borongan tanpa absensi.</td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -354,9 +425,9 @@
 
     <section class="page-section">
         <div class="page-heading">
-            <div>
-                <p class="page-eyebrow">Rincian pembayaran</p>
+            <div class="employee-piecework-title">
                 <h2>Riwayat Lembur</h2>
+                <span class="employee-piecework-count">{{ $overtimeEntries->total() }} catatan</span>
             </div>
         </div>
         <div class="table-wrapper">
@@ -373,7 +444,7 @@
                 <tbody>
                     @forelse($overtimeEntries as $overtime)
                         <tr>
-                            <td>{{ $overtime->overtime_date->format('d/m/Y') }}</td>
+                            <td>{{ $overtime->overtime_date->format('M d Y') }}</td>
                             <td>{{ number_format((float) $overtime->overtime_hours, 2, ',', '.') }}</td>
                             <td>Rp {{ number_format((float) $overtime->hourly_rate, 0, ',', '.') }}</td>
                             <td>Rp {{ number_format((float) $overtime->overtime_hours * (float) $overtime->hourly_rate, 0, ',', '.') }}</td>
@@ -387,4 +458,5 @@
         </div>
         {{ $overtimeEntries->links() }}
     </section>
+    </div>
 @endsection

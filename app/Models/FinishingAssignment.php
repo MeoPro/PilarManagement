@@ -20,6 +20,8 @@ class FinishingAssignment extends Model
         'cancelled_by_id',
         'target_quantity',
         'completed_quantity',
+        'quality_good_quantity',
+        'quality_less_quantity',
         'completion_note',
         'cancelled_quantity',
         'cancellation_note',
@@ -34,6 +36,8 @@ class FinishingAssignment extends Model
         return [
             'target_quantity' => 'integer',
             'completed_quantity' => 'integer',
+            'quality_good_quantity' => 'integer',
+            'quality_less_quantity' => 'integer',
             'cancelled_quantity' => 'integer',
             'is_rework' => 'boolean',
             'started_at' => 'datetime',
