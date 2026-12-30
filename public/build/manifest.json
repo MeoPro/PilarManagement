@@ -1,0 +1,23 @@
+{
+  "resources/css/app.css": {
+    "file": "assets/app-DBO9f-Y4.css",
+    "src": "resources/css/app.css",
+    "isEntry": true,
+    "name": "app",
+    "names": [
+      "app.css"
+    ]
+  },
+  "resources/js/app.js": {
+    "file": "assets/app-CyrPN7Mp.js",
+    "name": "app",
+    "src": "resources/js/app.js",
+    "isEntry": true
+  },
+  "resources/js/spa-navigation.js": {
+    "file": "assets/spa-navigation-D0ARRapP.js",
+    "name": "spa-navigation",
+    "src": "resources/js/spa-navigation.js",
+    "isEntry": true
+  }
+}
