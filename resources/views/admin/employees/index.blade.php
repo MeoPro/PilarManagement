@@ -18,6 +18,16 @@
 </div>
 
 <section class="order-summary-grid" aria-label="Ringkasan karyawan">
+    <article class="order-summary-card is-orders" data-active-employee-count="{{ $activeEmployeeCount }}">
+        <span>Karyawan aktif saat ini</span>
+        <strong>{{ number_format($activeEmployeeCount) }}</strong>
+        <small>Status aktif</small>
+    </article>
+    <article class="order-summary-card is-revenue" data-new-employee-count="{{ $newEmployeeCount }}">
+        <span>Karyawan baru masuk (bulan ini)</span>
+        <strong>{{ number_format($newEmployeeCount) }}</strong>
+        <small>Berdasarkan tanggal mulai kerja</small>
+    </article>
     <article class="order-summary-card is-completed" data-employee-departure-count="{{ $employeeDepartureCount }}">
         <span>Karyawan keluar</span>
         <strong>{{ number_format($employeeDepartureCount) }}</strong>

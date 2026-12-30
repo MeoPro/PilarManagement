@@ -26,7 +26,13 @@
 
     <section class="order-list-panel">
         <form action="{{ route('subcontractor-products.index') }}" method="GET" class="search-form orders-filter-form">
-            <input type="search" name="search" value="{{ $search }}" placeholder="Cari order, produk, atau subcon" aria-label="Cari produk subcon">
+            <div class="orders-search-control">
+                <input type="search" name="search" value="{{ $search }}" placeholder="Cari order, produk, atau subcon" aria-label="Cari produk subcon">
+                <button type="submit" class="btn primary orders-search-button" aria-label="Cari produk subcon" title="Cari produk subcon">
+                    <x-layout.icon name="search" />
+                    <span>Cari</span>
+                </button>
+            </div>
             <select name="view" aria-label="Tampilan daftar subcon">
                 <option value="all" @selected($view === 'all')>Semua data</option>
                 <option value="subcontractor" @selected($view === 'subcontractor')>Dikelompokkan per subcon</option>
@@ -39,7 +45,6 @@
                     <option value="{{ $availableStatus }}" @selected($status === $availableStatus)>{{ $availableStatus }}</option>
                 @endforeach
             </select>
-            <button type="submit" class="btn primary">Filter</button>
         </form>
 
         @if($view === 'subcontractor')

@@ -72,9 +72,15 @@
 
     <section class="order-list-panel">
         <form action="{{ route($completedOrdersView ? 'completed-orders.index' : 'orders.index') }}" method="GET" class="search-form orders-filter-form">
-            <input type="search" name="search" value="{{ $search }}"
-                placeholder="{{ $canManageSales ? 'Search orders...' : 'Cari order atau produk...' }}"
-                aria-label="Cari order">
+            <div class="orders-search-control">
+                <input type="search" name="search" value="{{ $search }}"
+                    placeholder="{{ $canManageSales ? 'Search orders...' : 'Cari order atau produk...' }}"
+                    aria-label="Cari order">
+                <button type="submit" class="btn primary orders-search-button" aria-label="Cari order" title="Cari order">
+                    <x-layout.icon name="search" />
+                    <span>Cari</span>
+                </button>
+            </div>
 
             <select name="sort" aria-label="Urutkan order">
                 @foreach($sortOptions as $value => $label)
@@ -103,8 +109,6 @@
                     @endforeach
                 </select>
             @endif
-
-            <button type="submit" class="btn primary">Cari</button>
 
             @if($search !== '' || $orderType !== '' || $guestSource !== '' || $statusFilter !== '')
                 <a href="{{ route($completedOrdersView ? 'completed-orders.index' : 'orders.index') }}" class="btn">Reset</a>

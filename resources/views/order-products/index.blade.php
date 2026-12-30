@@ -33,13 +33,19 @@
         <form action="{{ $isProcessShipping
             ? route('process-shipping.index')
             : ($isCustomerShipping ? route('customer-shipping.index') : route('order-products.index')) }}" method="GET" class="search-form orders-filter-form">
-            <input
-                type="search"
-                name="search"
-                value="{{ $search }}"
-                placeholder="Cari produk atau SPK"
-                aria-label="Cari produk atau SPK"
-            >
+            <div class="orders-search-control">
+                <input
+                    type="search"
+                    name="search"
+                    value="{{ $search }}"
+                    placeholder="Cari produk atau SPK"
+                    aria-label="Cari produk atau SPK"
+                >
+                <button type="submit" class="btn primary orders-search-button" aria-label="Cari produk atau SPK" title="Cari produk atau SPK">
+                    <x-layout.icon name="search" />
+                    <span>Cari</span>
+                </button>
+            </div>
             @if(! $isShippingQueue && count($statuses) > 1)
                 <select name="status" aria-label="Filter status produk">
                     <option value="">Semua Status</option>
@@ -50,7 +56,6 @@
                     @endforeach
                 </select>
             @endif
-            <button type="submit" class="btn primary">Cari</button>
         </form>
 
         <div class="table-wrapper orders-table">

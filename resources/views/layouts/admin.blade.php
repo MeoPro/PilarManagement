@@ -433,17 +433,6 @@
                 </div>
 
                 <div class="topbar-actions">
-                    <button
-                        type="button"
-                        class="theme-toggle"
-                        aria-label="Mode gelap"
-                        aria-pressed="false"
-                        title="Aktifkan mode gelap"
-                        data-theme-toggle
-                    >
-                        <x-layout.icon name="moon" class="theme-toggle-moon" />
-                        <x-layout.icon name="sun" class="theme-toggle-sun" />
-                    </button>
                     @if($user->isOwner())
                         <form action="{{ route('admin.business-unit-preferences.update') }}" method="POST" class="unit-focus-form" data-spa-submit>
                             @csrf
@@ -464,27 +453,46 @@
                                 <span class="unit-focus-toggle-thumb" aria-hidden="true"></span>
                             </button>
                         </form>
-                        <form action="{{ route('admin.timezone-preferences.update') }}" method="POST" class="timezone-preference-form" data-spa-submit>
-                            @csrf
-                            @method('PUT')
-                            <label class="sr-only" for="timezone-preference">Zona waktu</label>
-                            <select id="timezone-preference" name="timezone_preference" aria-label="Zona waktu">
-                                <option value="Asia/Makassar" @selected($user->timezone() === 'Asia/Makassar')>WITA</option>
-                                <option value="Asia/Jakarta" @selected($user->timezone() === 'Asia/Jakarta')>WIB</option>
-                            </select>
-                            <button type="submit" class="timezone-label">{{ $user->timezoneLabel() }}</button>
-                        </form>
-                    @else
-                        <span class="timezone-label">{{ $user->timezoneLabel() }}</span>
                     @endif
-                    <a class="topbar-user" href="{{ route('admin.profile') }}" aria-label="Buka profil saya" title="Profil saya">
-                        <span class="user-avatar">{{ mb_substr(auth()->user()->name, 0, 1) }}</span>
-                        <span class="topbar-user-name">{{ auth()->user()->name }} · {{ $user->isOwner() ? $user->activeBusinessUnitLabel() : $user->businessUnitLabel() }}</span>
-                    </a>
-                    <form action="{{ route('logout') }}" method="POST">
-                        @csrf
-                        <button class="logout-button" type="submit">Keluar</button>
-                    </form>
+                    <details class="profile-menu">
+                        <summary class="topbar-user" aria-label="Buka menu profil" title="Menu profil">
+                            <span class="user-avatar">{{ mb_substr($user->name, 0, 1) }}</span>
+                            <span class="topbar-user-name">{{ $user->name }}</span>
+                            <x-layout.icon name="chevron-down" class="profile-menu-chevron" />
+                        </summary>
+                        <div class="profile-menu-panel">
+                            <div class="profile-menu-heading">
+                                <strong>{{ $user->name }}</strong>
+                                <span>{{ $user->isOwner() ? $user->activeBusinessUnitLabel() : $user->businessUnitLabel() }}</span>
+                            </div>
+                            <a class="profile-menu-link" href="{{ route('admin.profile') }}">Profil saya</a>
+
+                            <form action="{{ route('admin.timezone-preferences.update') }}" method="POST" class="profile-timezone-form" data-spa-submit>
+                                @csrf
+                                @method('PUT')
+                                <label for="timezone-preference">Zona waktu</label>
+                                <select id="timezone-preference" name="timezone_preference" aria-label="Zona waktu">
+                                    <option value="Asia/Makassar" @selected($user->timezone() === 'Asia/Makassar')>WITA</option>
+                                    <option value="Asia/Jakarta" @selected($user->timezone() === 'Asia/Jakarta')>WIB</option>
+                                </select>
+                                <button type="submit" class="btn">Simpan</button>
+                            </form>
+
+                            <div class="profile-theme-settings">
+                                <span>Tampilan</span>
+                                <div class="profile-theme-options" role="group" aria-label="Pilih tampilan">
+                                    <button type="button" data-theme-choice="system" aria-pressed="false">Perangkat</button>
+                                    <button type="button" data-theme-choice="light" aria-pressed="false">Terang</button>
+                                    <button type="button" data-theme-choice="dark" aria-pressed="false">Gelap</button>
+                                </div>
+                            </div>
+
+                            <form action="{{ route('logout') }}" method="POST" class="profile-logout-form">
+                                @csrf
+                                <button class="logout-button" type="submit">Keluar</button>
+                            </form>
+                        </div>
+                    </details>
                 </div>
             </header>
 

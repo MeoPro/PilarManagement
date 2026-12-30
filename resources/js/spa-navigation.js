@@ -73,6 +73,7 @@ const replaceDocumentContent = (parsedDocument, url, updateHistory = true) => {
     }
 
     document.querySelector('.mobile-menu')?.removeAttribute('open');
+    document.querySelector('.profile-menu')?.removeAttribute('open');
     window.scrollTo({ top: 0, behavior: 'instant' });
     try {
         activatePageScripts(nextContent);

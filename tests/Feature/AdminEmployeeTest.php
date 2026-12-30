@@ -255,6 +255,44 @@ test('karyawan tanpa foto menampilkan ikon profil pada daftar', function () {
         ->assertDontSee(route('admin.employees.photo', $employee), false);
 });
 
+test('ringkasan karyawan menampilkan jumlah aktif dan karyawan baru bulan berjalan', function () {
+    $this->travelTo('2026-11-16 12:00:00');
+    $admin = User::factory()->admin()->create();
+
+    Employee::factory()->create([
+        'business_unit' => User::UNIT_BALI,
+        'started_at' => '2026-11-01',
+        'status' => 'Aktif',
+    ]);
+    Employee::factory()->create([
+        'business_unit' => User::UNIT_BALI,
+        'started_at' => '2026-11-15',
+        'status' => 'Nonaktif',
+    ]);
+    Employee::factory()->create([
+        'business_unit' => User::UNIT_BALI,
+        'started_at' => '2026-10-31',
+        'status' => 'Aktif',
+    ]);
+    Employee::factory()->create([
+        'business_unit' => User::UNIT_BALI,
+        'started_at' => '2026-11-30',
+        'status' => 'Nonaktif',
+    ]);
+    Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'started_at' => '2026-11-15',
+        'status' => 'Aktif',
+    ]);
+
+    $this->actingAs($admin)
+        ->get(route('admin.employees.index'))
+        ->assertSee('data-active-employee-count="2"', false)
+        ->assertSee('data-new-employee-count="2"', false)
+        ->assertSeeText('Karyawan aktif saat ini')
+        ->assertSeeText('Karyawan baru masuk (bulan ini)');
+});
+
 test('admin dapat membuat karyawan dan mencatat dua sesi absensi harian satu kali', function () {
     Storage::fake('local');
     $this->actingAs(User::factory()->admin()->create());

@@ -9,6 +9,15 @@ const updateThemeToggleButtons = () => {
         button.setAttribute('aria-pressed', String(isDark));
         button.setAttribute('title', isDark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap');
     });
+
+    document.querySelectorAll('[data-theme-choice]').forEach((button) => {
+        const choice = button.dataset.themeChoice;
+        button.setAttribute('aria-pressed', String(
+            choice === 'system'
+                ? rootElement.dataset.themePreference === 'system'
+                : choice === rootElement.dataset.theme,
+        ));
+    });
 };
 
 const applyTheme = (theme) => {
@@ -18,22 +27,41 @@ const applyTheme = (theme) => {
 
 let hasManualThemePreference = rootElement.dataset.themePreference === 'manual';
 
-if (!hasManualThemePreference) {
-    systemThemePreference.addEventListener('change', ({ matches }) => {
+systemThemePreference.addEventListener('change', ({ matches }) => {
+    if (!hasManualThemePreference) {
         applyTheme(matches ? 'dark' : 'light');
-    });
-}
+    }
+});
 
 document.addEventListener('click', (event) => {
     const target = event.target instanceof Element
-        ? event.target.closest('[data-theme-toggle]')
+        ? event.target.closest('[data-theme-choice], [data-theme-toggle]')
         : null;
 
     if (!target) {
         return;
     }
 
-    const theme = rootElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    const choice = target.dataset.themeChoice;
+    if (choice === 'system') {
+        hasManualThemePreference = false;
+        rootElement.dataset.themePreference = 'system';
+        applyTheme(systemThemePreference.matches ? 'dark' : 'light');
+
+        try {
+            window.localStorage.removeItem(themePreferenceKey);
+        } catch (error) {
+            console.warn('Preferensi tema tidak dapat dihapus dari penyimpanan.', error);
+        }
+
+        return;
+    }
+
+    const theme = choice ?? (rootElement.dataset.theme === 'dark' ? 'light' : 'dark');
+    if (theme !== 'dark' && theme !== 'light') {
+        return;
+    }
+
     hasManualThemePreference = true;
     rootElement.dataset.themePreference = 'manual';
     applyTheme(theme);

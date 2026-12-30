@@ -58,13 +58,19 @@
 
     <section class="order-list-panel" aria-label="Daftar tamu">
         <form action="{{ route('guests.index') }}" method="GET" class="search-form orders-filter-form">
-            <input
-                type="search"
-                name="search"
-                value="{{ $search }}"
-                placeholder="Cari nama tamu, telepon, atau SPK"
-                aria-label="Cari tamu"
-            >
+            <div class="orders-search-control">
+                <input
+                    type="search"
+                    name="search"
+                    value="{{ $search }}"
+                    placeholder="Cari nama tamu, telepon, atau SPK"
+                    aria-label="Cari tamu"
+                >
+                <button type="submit" class="btn primary orders-search-button" aria-label="Cari tamu" title="Cari tamu">
+                    <x-layout.icon name="search" />
+                    <span>Cari</span>
+                </button>
+            </div>
             <select name="sort" aria-label="Urutkan tamu">
                 @foreach($sortOptions as $value => $label)
                     <option value="{{ $value }}" @selected($sort === $value)>
@@ -72,7 +78,6 @@
                     </option>
                 @endforeach
             </select>
-            <button type="submit" class="btn primary">Cari</button>
             @if($search !== '' || $sort !== 'alphabetical')
                 <a href="{{ route('guests.index') }}" class="btn">Reset</a>
             @endif

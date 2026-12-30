@@ -43,8 +43,7 @@ class EmployeeController extends Controller
         }
 
         $employeeQuery = Employee::query()
-            ->whereIn('business_unit', $allowedUnits)
-            ->orderBy('full_name');
+            ->whereIn('business_unit', $allowedUnits);
 
         $employeeQuery->when($unitFilter !== '', fn ($query) => $query->where('business_unit', $unitFilter));
         $employeeQuery->when(
@@ -52,7 +51,20 @@ class EmployeeController extends Controller
             fn ($query) => $query->where('employee_type', $validated['employee_type']),
         );
 
-        $employees = $employeeQuery->paginate(20)->withQueryString();
+        $activeEmployeeCount = (clone $employeeQuery)
+            ->where('status', 'Aktif')
+            ->count();
+        $today = today();
+        $newEmployeeCount = (clone $employeeQuery)
+            ->whereBetween('started_at', [
+                $today->copy()->startOfMonth()->toDateString(),
+                $today->toDateString(),
+            ])
+            ->count();
+        $employees = $employeeQuery
+            ->orderBy('full_name')
+            ->paginate(20)
+            ->withQueryString();
         $businessUnits = [
             User::UNIT_BALI => 'Pilar Bali',
             User::UNIT_FACTORY => 'Pilar Factory',
@@ -76,6 +88,8 @@ class EmployeeController extends Controller
             'canSelectUnit',
             'employeeTypeFilter',
             'employeeDepartureCount',
+            'activeEmployeeCount',
+            'newEmployeeCount',
         ));
     }
 
