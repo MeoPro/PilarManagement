@@ -13,9 +13,15 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('product_stocks', function (Blueprint $table): void {
-            $table->dropUnique('product_stocks_product_id_business_unit_unique');
             $table->string('stock_stage')->default('finished')->after('business_unit');
-            $table->unique(['product_id', 'business_unit', 'stock_stage']);
+            $table->unique(
+                ['product_id', 'business_unit', 'stock_stage'],
+                'product_stocks_product_business_stage_unique'
+            );
+        });
+
+        Schema::table('product_stocks', function (Blueprint $table): void {
+            $table->dropUnique('product_stocks_product_id_business_unit_unique');
         });
 
         Schema::table('order_items', function (Blueprint $table): void {
@@ -45,9 +51,12 @@ return new class extends Migration
         });
 
         Schema::table('product_stocks', function (Blueprint $table): void {
-            $table->dropUnique('product_stocks_product_id_business_unit_stock_stage_unique');
-            $table->dropColumn('stock_stage');
             $table->unique(['product_id', 'business_unit']);
+        });
+
+        Schema::table('product_stocks', function (Blueprint $table): void {
+            $table->dropUnique('product_stocks_product_business_stage_unique');
+            $table->dropColumn('stock_stage');
         });
     }
 };
