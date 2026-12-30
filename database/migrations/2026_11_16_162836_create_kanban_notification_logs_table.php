@@ -18,7 +18,7 @@ return new class extends Migration
             $table->date('notification_date');
             $table->timestamps();
 
-            $table->unique(['user_id', 'notification_type', 'notification_date']);
+            $table->unique(['user_id', 'notification_type', 'notification_date'], 'knl_user_type_date_unique');
         });
     }
 

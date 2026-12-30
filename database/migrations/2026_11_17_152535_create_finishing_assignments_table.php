@@ -29,8 +29,8 @@ return new class extends Migration
             $table->timestamp('cancelled_at')->nullable();
             $table->timestamps();
 
-            $table->index(['employee_id', 'completed_at', 'target_quantity']);
-            $table->index(['order_item_id', 'completed_at', 'cancelled_at']);
+            $table->index(['employee_id', 'completed_at', 'target_quantity'], 'fa_employee_completed_target_idx');
+            $table->index(['order_item_id', 'completed_at', 'cancelled_at'], 'fa_order_completed_cancelled_idx');
         });
     }
 

@@ -23,7 +23,7 @@ return new class extends Migration
             $table->timestamp('completed_at')->nullable();
             $table->timestamps();
 
-            $table->index(['employee_id', 'completed_at', 'target_deadline']);
+            $table->index(['employee_id', 'completed_at', 'target_deadline'], 'pa_employee_completed_deadline_idx');
             $table->index(['order_item_id', 'completed_at']);
         });
 
