@@ -9269,7 +9269,7 @@ form.order-item-cancellation button,
 }
 
 /* Shared tablet and phone layout refinements. */
-@media (max-width: 1100px) {
+@media (min-width: 761px) and (max-width: 1100px) {
     .app-sidebar {
         width: 224px;
     }
