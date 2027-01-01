@@ -82,7 +82,7 @@
                 </button>
             </div>
 
-            <select name="sort" aria-label="Urutkan order">
+            <select name="sort" aria-label="Urutkan order" data-filter-tabs>
                 @foreach($sortOptions as $value => $label)
                     <option value="{{ $value }}" @selected($sort === $value)>{{ $label }}</option>
                 @endforeach
@@ -100,7 +100,7 @@
                     </select>
                 @endif
 
-                <select name="order_type" aria-label="Filter tujuan tamu">
+                <select name="order_type" aria-label="Filter tujuan tamu" data-filter-tabs>
                     <option value="">Semua Tujuan Tamu</option>
                     @foreach($orderTypes as $availableOrderType)
                         <option value="{{ $availableOrderType }}" @selected($orderType === $availableOrderType)>

@@ -8,7 +8,7 @@ const initializeFilterMenuTabs = () => {
     );
 
     filterForms.forEach((form) => {
-        const selects = [...form.querySelectorAll('select[name]')];
+        const selects = [...form.querySelectorAll('select[data-filter-tabs][name]')];
         const filterControls = [...form.querySelectorAll('input:not([type="hidden"]), select, textarea')];
 
         selects.forEach((select) => {
@@ -63,7 +63,9 @@ const initializeFilterMenuTabs = () => {
             }
         });
 
-        if (filterControls.length > 0 && filterControls.every((control) => control instanceof HTMLSelectElement)) {
+        if (selects.length > 0 && filterControls.length > 0
+            && filterControls.every((control) => control instanceof HTMLSelectElement
+                && control.hasAttribute('data-filter-tabs'))) {
             form.classList.add('filter-menu-only');
         }
     });

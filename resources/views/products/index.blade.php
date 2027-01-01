@@ -14,7 +14,7 @@
 
     <form method="GET" action="{{ route('products.index') }}" class="order-list-filters filter-menu-form">
         <label for="catalog-stock-filter">Stok</label>
-        <select id="catalog-stock-filter" name="stock">
+        <select id="catalog-stock-filter" name="stock" data-filter-tabs>
             <option value="all" @selected($stockFilter === 'all')>Semua produk</option>
             <option value="available" @selected($stockFilter === 'available')>Ada stok</option>
             <option value="empty" @selected($stockFilter === 'empty')>Belum ada stok</option>

@@ -38,7 +38,7 @@
         @endif
         <label>
             <span>Jenis Karyawan</span>
-            <select name="employee_type" onchange="this.form.submit()">
+            <select name="employee_type" data-filter-tabs onchange="this.form.submit()">
                 <option value="">Semua Jenis</option>
                 @foreach($employeeTypes as $type)
                     <option value="{{ $type }}" @selected($employeeTypeFilter === $type)>{{ $type }}</option>

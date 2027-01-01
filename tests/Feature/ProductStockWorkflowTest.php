@@ -1275,8 +1275,6 @@ test('stock losses deduct stock and record an SPK reference', function () {
         'stock_stage' => ProductStock::STAGE_FINISHED,
         'quantity' => 5,
     ]);
-    view()->share('activeBusinessUnit', User::UNIT_FACTORY);
-
     $this->actingAs($factoryAdmin)
         ->get(route('stock-losses.index'))
         ->assertSee('data-stock-stages="finished"', false);
