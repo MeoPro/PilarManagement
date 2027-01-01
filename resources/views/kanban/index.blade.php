@@ -3,7 +3,7 @@
 @section('title', 'Kanban')
 
 @section('content')
-    <div class="page-heading">
+    <div class="page-heading kanban-page-heading">
         <div>
             <p class="page-eyebrow">Workspace</p>
             <h1>Kanban Board</h1>

@@ -9657,6 +9657,25 @@ form.order-item-cancellation button,
         min-width: 0;
     }
 
+    .page-container .kanban-page-heading {
+        flex-wrap: wrap;
+    }
+
+    .page-container .kanban-page-heading .kanban-heading-actions {
+        width: 100%;
+        align-items: end;
+        justify-content: flex-end;
+    }
+
+    .page-container .kanban-page-heading .kanban-admin-filter {
+        flex-wrap: nowrap;
+    }
+
+    .page-container .kanban-page-heading .kanban-admin-filter label {
+        flex: 0 1 180px;
+        min-width: 0;
+    }
+
     .page-container .employee-filter-tabs {
         flex-wrap: nowrap;
         overflow-x: auto;
