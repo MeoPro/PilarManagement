@@ -9725,6 +9725,20 @@ form.order-item-cancellation button,
         min-width: 620px;
     }
 
+    .page-container .attendance-table {
+        min-width: 0;
+        table-layout: fixed;
+    }
+
+    .attendance-table td {
+        overflow-wrap: anywhere;
+    }
+
+    .attendance-table--mobile-morning .attendance-session-afternoon,
+    .attendance-table--mobile-afternoon .attendance-session-morning {
+        display: none;
+    }
+
     .page-container .card,
     .page-container .product-detail-layout .card,
     .page-container .profile {

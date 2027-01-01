@@ -77,101 +77,108 @@
         </article>
     </section>
 
-    <div class="table-wrapper">
-        <table>
-            <thead>
-                <tr>
-                    <th>Tanggal</th>
-                    <th>Sesi</th>
-                    <th>Status</th>
-                    <th>Jenis</th>
-                    <th>Rincian Borongan</th>
-                    <th>Waktu Absen ({{ $timezoneLabel }})</th>
-                    <th>Keterlambatan</th>
-                    <th>Lembur</th>
-                    @if(auth()->user()->canAccessMenu('attendance'))
-                        <th>Koreksi</th>
-                    @endif
-                </tr>
-            </thead>
-            <tbody>
-                @forelse($attendances as $attendance)
+    <section class="page-section" aria-labelledby="employee-attendance-history-title">
+        <div class="page-heading">
+            <div>
+                <p class="page-eyebrow">Riwayat</p>
+                <h2 id="employee-attendance-history-title">Riwayat Absensi</h2>
+            </div>
+        </div>
+        <div class="table-wrapper">
+            <table>
+                <thead>
                     <tr>
-                        <td>{{ $attendance->attendance_date->format('M d Y') }}</td>
-                        <td>{{ $attendance->session === 'morning' ? 'Sesi 1' : 'Sesi 2' }}</td>
-                        <td>
-                            <strong class="attendance-status-pill attendance-status-{{ strtolower($attendance->attendance_status) }}">
-                                {{ $attendance->attendance_status }}
-                            </strong>
-                            @if($attendance->status_note)
-                                <small>{{ $attendance->status_note }}</small>
-                            @endif
-                            @if($attendance->correction_reason)
-                                <small class="muted">Alasan koreksi: {{ $attendance->correction_reason }}</small>
-                            @endif
-                        </td>
-                        <td>{{ $attendance->work_type }}</td>
-                        <td>
-                            @forelse($attendance->pieceworkItems as $item)
-                                <div>
-                                    {{ $item->product_name }} × {{ $item->quantity }}
-                                    · Kualitas: {{ $item->quality_result ?? '-' }}
-                                    · Rp {{ number_format((float) $item->line_total, 0, ',', '.') }}
-                                    · Deadline {{ $item->target_deadline->format('M d Y') }}
-                                </div>
-                            @empty
-                                <span class="muted">-</span>
-                            @endforelse
-                        </td>
-                        <td>{{ $attendance->attendance_status === 'Hadir' ? $attendance->attended_at->copy()->setTimezone($timezone)->format('H:i') : '-' }}</td>
-                        <td>
-                            @if($attendance->attendance_status === 'Hadir')
-                                {{ $attendance->is_late ? 'Terlambat '.$attendance->late_minutes.' menit' : 'Tepat waktu' }}
-                            @else
-                                -
-                            @endif
-                        </td>
-                        <td>{{ $attendance->session === 'afternoon' ? number_format($attendance->overtime_hours, 2, ',', '.').' jam' : '-' }}</td>
+                        <th>Tanggal</th>
+                        <th>Sesi</th>
+                        <th>Status</th>
+                        <th>Jenis</th>
+                        <th>Rincian Borongan</th>
+                        <th>Jam Absen ({{ $timezoneLabel }})</th>
+                        <th>Keterlambatan</th>
+                        <th>Lembur</th>
                         @if(auth()->user()->canAccessMenu('attendance'))
-                            <td>
-                                <form
-                                    action="{{ route('admin.employees.attendance.correct', [$employee, $attendance]) }}"
-                                    method="POST"
-                                    class="attendance-correction-form"
-                                >
-                                    @csrf
-                                    @method('PUT')
-                                    <label>
-                                        <span>Status</span>
-                                        <select name="attendance_status" required>
-                                            @foreach(['Hadir', 'Izin', 'Alpa'] as $status)
-                                                <option value="{{ $status }}" @selected(old('attendance_status', $attendance->attendance_status) === $status)>
-                                                    {{ $status }}
-                                                </option>
-                                            @endforeach
-                                        </select>
-                                    </label>
-                                    <label>
-                                        <span>Catatan status (opsional)</span>
-                                        <input type="text" name="status_note" value="{{ old('status_note', $attendance->status_note) }}" maxlength="1000">
-                                    </label>
-                                    <label>
-                                        <span>Alasan koreksi</span>
-                                        <input type="text" name="correction_reason" value="{{ old('correction_reason') }}" maxlength="1000" required>
-                                    </label>
-                                    <button type="submit">Simpan koreksi</button>
-                                </form>
-                            </td>
+                            <th>Koreksi</th>
                         @endif
                     </tr>
-                @empty
-                    <tr><td colspan="{{ auth()->user()->canAccessMenu('attendance') ? 9 : 8 }}">Belum ada catatan absensi.</td></tr>
-                @endforelse
-            </tbody>
-        </table>
-    </div>
-
-    {{ $attendances->links() }}
+                </thead>
+                <tbody>
+                    @forelse($attendances as $attendance)
+                        <tr>
+                            <td>{{ $attendance->attendance_date->format('M d Y') }}</td>
+                            <td>{{ $attendance->session === 'morning' ? 'Pagi' : 'Siang' }}</td>
+                            <td>
+                                <strong class="attendance-status-pill attendance-status-{{ strtolower($attendance->attendance_status) }}">
+                                    {{ $attendance->attendance_status }}
+                                </strong>
+                                @if($attendance->status_note)
+                                    <small>{{ $attendance->status_note }}</small>
+                                @endif
+                                @if($attendance->correction_reason)
+                                    <small class="muted">Alasan koreksi: {{ $attendance->correction_reason }}</small>
+                                @endif
+                            </td>
+                            <td>{{ $attendance->work_type }}</td>
+                            <td>
+                                @forelse($attendance->pieceworkItems as $item)
+                                    <div>
+                                        {{ $item->product_name }} × {{ $item->quantity }}
+                                        · Kualitas: {{ $item->quality_result ?? '-' }}
+                                        · Rp {{ number_format((float) $item->line_total, 0, ',', '.') }}
+                                        · Deadline {{ $item->target_deadline->format('M d Y') }}
+                                    </div>
+                                @empty
+                                    <span class="muted">-</span>
+                                @endforelse
+                            </td>
+                            <td>{{ $attendance->attendance_status === 'Hadir' ? $attendance->attended_at->copy()->setTimezone($timezone)->format('H:i') : '-' }}</td>
+                            <td>
+                                @if($attendance->attendance_status === 'Hadir')
+                                    {{ $attendance->is_late ? 'Terlambat '.$attendance->late_minutes.' menit' : 'Tepat waktu' }}
+                                @else
+                                    -
+                                @endif
+                            </td>
+                            <td>{{ $attendance->session === 'afternoon' ? number_format($attendance->overtime_hours, 2, ',', '.').' jam' : '-' }}</td>
+                            @if(auth()->user()->canAccessMenu('attendance'))
+                                <td>
+                                    <form
+                                        action="{{ route('admin.employees.attendance.correct', [$employee, $attendance]) }}"
+                                        method="POST"
+                                        class="attendance-correction-form"
+                                    >
+                                        @csrf
+                                        @method('PUT')
+                                        <label>
+                                            <span>Status</span>
+                                            <select name="attendance_status" required>
+                                                @foreach(['Hadir', 'Izin', 'Alpa'] as $status)
+                                                    <option value="{{ $status }}" @selected(old('attendance_status', $attendance->attendance_status) === $status)>
+                                                        {{ $status }}
+                                                    </option>
+                                                @endforeach
+                                            </select>
+                                        </label>
+                                        <label>
+                                            <span>Catatan status (opsional)</span>
+                                            <input type="text" name="status_note" value="{{ old('status_note', $attendance->status_note) }}" maxlength="1000">
+                                        </label>
+                                        <label>
+                                            <span>Alasan koreksi</span>
+                                            <input type="text" name="correction_reason" value="{{ old('correction_reason') }}" maxlength="1000" required>
+                                        </label>
+                                        <button type="submit">Simpan koreksi</button>
+                                    </form>
+                                </td>
+                            @endif
+                        </tr>
+                    @empty
+                        <tr><td colspan="{{ auth()->user()->canAccessMenu('attendance') ? 9 : 8 }}">Belum ada catatan absensi.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+        {{ $attendances->links() }}
+    </section>
 
     <section class="page-section">
         <div class="page-heading">

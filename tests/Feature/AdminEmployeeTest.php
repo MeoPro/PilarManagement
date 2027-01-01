@@ -371,6 +371,8 @@ test('admin dapat membuat karyawan dan mencatat dua sesi absensi harian satu kal
         ->assertDontSee('Kehadiran Bulan Ini');
     $this->get(route('admin.employees.attendance-history', $employee))
         ->assertSee('Profil Karyawan: Siti Pekerja')
+        ->assertSee('Riwayat Absensi')
+        ->assertSee('Jam Absen (WITA)')
         ->assertDontSee('Persentase kehadiran tahun')
         ->assertSee('Harian')
         ->assertSee('Riwayat Lembur')
@@ -1005,7 +1007,32 @@ test('riwayat absensi tidak menampilkan persentase kehadiran', function () {
 
     $this->actingAs($admin)
         ->get(route('admin.employees.attendance-history', $employee))
+        ->assertSeeText('Riwayat Absensi')
+        ->assertSeeText('Pagi')
+        ->assertSeeText('Siang')
+        ->assertSeeText('08:00')
+        ->assertSeeText('13:00')
         ->assertDontSee('Persentase kehadiran');
+});
+
+test('mobile attendance table follows the active attendance session', function () {
+    $admin = User::factory()->admin()->create();
+    Employee::factory()->create([
+        'employee_type' => 'Harian',
+        'daily_wage' => 125000,
+        'business_unit' => User::UNIT_BALI,
+    ]);
+
+    $this->actingAs($admin);
+    $this->travelTo('2026-11-16 08:00:00');
+    $this->get(route('admin.attendance.index', ['work_type' => 'Harian']))
+        ->assertSee('attendance-table--mobile-morning', false)
+        ->assertSee('attendance-session-afternoon', false);
+
+    $this->travelTo('2026-11-16 13:00:00');
+    $this->get(route('admin.attendance.index', ['work_type' => 'Harian']))
+        ->assertSee('attendance-table--mobile-afternoon', false)
+        ->assertSee('attendance-session-morning', false);
 });
 
 test('admin dapat mengubah data karyawan dan mengganti foto', function () {

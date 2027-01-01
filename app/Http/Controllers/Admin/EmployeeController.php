@@ -101,6 +101,10 @@ class EmployeeController extends Controller
         $timezoneLabel = $timezone === 'Asia/Jakarta' ? 'WIB' : 'WITA';
         $localNow = now($timezone);
         $today = $localNow->toDateString();
+        $mobileAttendanceSession = $localNow->format('H:i')
+            >= $attendanceSchedule->employeeWindow('afternoon')['start']
+            ? 'afternoon'
+            : 'morning';
         $attendanceTransitions = collect([
             $attendanceSchedule->employeeWindow('morning')['start'],
             $attendanceSchedule->employeeWindow('morning')['end'],
@@ -327,6 +331,7 @@ class EmployeeController extends Controller
             'timezone',
             'timezoneLabel',
             'localNow',
+            'mobileAttendanceSession',
             'attendanceSchedule',
             'attendanceTransitions',
             'pieceworkOrders',

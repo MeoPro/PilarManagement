@@ -107,7 +107,7 @@
         </section>
     @else
     <div class="table-wrapper">
-        <table>
+        <table class="attendance-table attendance-table--mobile-{{ $mobileAttendanceSession }}">
             <thead>
                 <tr>
                     <th>Karyawan</th>
@@ -115,12 +115,12 @@
                         <th>Unit</th>
                     @endif
                     @if($workType === 'Harian')
-                        <th>Absensi Sesi 1</th>
-                        <th>Absensi Sesi 2</th>
+                        <th class="attendance-session-morning">Absensi Sesi 1</th>
+                        <th class="attendance-session-afternoon">Absensi Sesi 2</th>
                         <th>Lembur</th>
                     @else
-                        <th>Absensi Sesi 1 (Pagi)</th>
-                        <th>Absensi Sesi 2 (Siang)</th>
+                        <th class="attendance-session-morning">Absensi Sesi 1 (Pagi)</th>
+                        <th class="attendance-session-afternoon">Absensi Sesi 2 (Siang)</th>
                     @endif
                 </tr>
             </thead>
@@ -554,7 +554,7 @@
                                     </td>
                                 @endif
                             @else
-                        <td data-attendance-cell data-employee-id="{{ $employee->id }}" data-session="{{ $session }}">
+                        <td class="attendance-session-{{ $session }}" data-attendance-cell data-employee-id="{{ $employee->id }}" data-session="{{ $session }}">
                                 @if($attendance)
                                     @include('admin.attendance.partials.session-status', ['attendance' => $attendance])
                                     @if($workType === 'Harian' && $attendance->attendance_status === 'Hadir' && $attendance->corrected_at === null)
