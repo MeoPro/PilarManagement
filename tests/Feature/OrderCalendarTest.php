@@ -186,6 +186,11 @@ test('calendar shows upcoming active production, piecework, and subcontractor de
         'target_deadline' => '2026-03-17',
         'completed_at' => '2026-03-09 15:00:00',
     ]);
+    PieceworkAssignment::factory()->for($tukang)->create([
+        'product_name' => 'Produksi Dibatalkan',
+        'target_deadline' => '2026-03-17',
+        'cancelled_at' => '2026-03-09 15:00:00',
+    ]);
     SubcontractorAssignment::factory()->forOrderItem($orderItem)->create([
         'assigned_quantity' => 2,
         'qty_completed' => 1,
@@ -197,6 +202,60 @@ test('calendar shows upcoming active production, piecework, and subcontractor de
         'qty_completed' => 1,
         'target_deadline' => '2026-03-19',
         'unit_price' => 1000,
+    ]);
+    $cancelledSubcontractItem = $order->items()->create([
+        'product' => 'Subkon Dibatalkan',
+        'qty' => 1,
+        'price' => 100,
+        'source' => 'Order',
+        'status' => 'Produksi',
+    ]);
+    SubcontractorAssignment::factory()->forOrderItem($cancelledSubcontractItem)->create([
+        'assigned_quantity' => 1,
+        'qty_completed' => 0,
+        'target_deadline' => '2026-03-19',
+        'unit_price' => 1000,
+        'cancelled_at' => '2026-03-09 15:00:00',
+    ]);
+    $cancelledOrder = Order::create([
+        'order_id' => 'CAL-CANCELLED-WORK',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'total_order' => 100,
+        'deadline' => '2026-03-20',
+        'status' => 'Cancel',
+    ]);
+    $cancelledOrderItem = $cancelledOrder->items()->create([
+        'product' => 'Order Dibatalkan',
+        'qty' => 1,
+        'price' => 100,
+        'source' => 'Order',
+        'status' => 'Produksi',
+    ]);
+    PieceworkAssignment::factory()->for($tukang)->create([
+        'order_item_id' => $cancelledOrderItem->id,
+        'product_name' => 'Tugas pada Order Dibatalkan',
+        'target_deadline' => '2026-03-19',
+    ]);
+    $completedOrder = Order::create([
+        'order_id' => 'CAL-COMPLETED-WORK',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'total_order' => 100,
+        'deadline' => '2026-03-20',
+        'status' => 'Selesai',
+    ]);
+    $completedOrderItem = $completedOrder->items()->create([
+        'product' => 'Order Selesai',
+        'qty' => 1,
+        'price' => 100,
+        'source' => 'Order',
+        'status' => 'Selesai',
+    ]);
+    PieceworkAssignment::factory()->for($tukang)->create([
+        'order_item_id' => $completedOrderItem->id,
+        'product_name' => 'Tugas pada Order Selesai',
+        'target_deadline' => '2026-03-19',
     ]);
 
     $response = $this->actingAs($admin)
@@ -211,6 +270,12 @@ test('calendar shows upcoming active production, piecework, and subcontractor de
         ->assertSeeText('Calendar Work Product')
         ->assertDontSeeText('Produksi Lampau')
         ->assertDontSeeText('Produksi Selesai')
+        ->assertDontSeeText('Produksi Dibatalkan')
+        ->assertDontSeeText('Subkon Dibatalkan')
+        ->assertDontSeeText('Tugas pada Order Dibatalkan')
+        ->assertDontSeeText('Tugas pada Order Selesai')
+        ->assertDontSeeText('CAL-CANCELLED-WORK')
+        ->assertDontSeeText('CAL-COMPLETED-WORK')
         ->assertDontSeeText('Perubahan status');
 });
 
