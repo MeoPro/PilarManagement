@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Order;
-use App\Models\OrderEvent;
+use App\Models\PieceworkAssignment;
+use App\Models\SubcontractorAssignment;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
@@ -19,14 +21,15 @@ class CalendarController extends Controller
         ]);
 
         $monthParameter = $validated['month'] ?? $localNow->format('Y-m');
+        $today = $localNow->toDateString();
         $monthStart = Carbon::parse($monthParameter, $timezone)->startOfMonth();
         $monthEnd = $monthStart->copy()->endOfMonth();
         $calendarStart = $monthStart->copy()->startOfWeek(Carbon::SUNDAY);
         $calendarEnd = $monthEnd->copy()->endOfWeek(Carbon::SATURDAY);
         $rangeStart = $calendarStart->copy()->startOfDay();
         $rangeEnd = $calendarEnd->copy()->endOfDay();
-        $storageRangeStart = $rangeStart->copy()->setTimezone(config('app.timezone'));
-        $storageRangeEnd = $rangeEnd->copy()->setTimezone(config('app.timezone'));
+        $rangeStartDate = $rangeStart->toDateString();
+        $rangeEndDate = $rangeEnd->toDateString();
 
         $calendarDays = [];
         $calendarDay = $rangeStart->copy();
@@ -39,29 +42,11 @@ class CalendarController extends Controller
         $calendarEvents = collect();
         $canOpenOrders = $request->user()->canAccessMenu('orders');
 
-        $incomingOrders = Order::query()
-            ->whereBetween('created_at', [$storageRangeStart, $storageRangeEnd])
-            ->oldest('created_at')
-            ->get(['id', 'order_id', 'created_at']);
-
-        foreach ($incomingOrders as $order) {
-            $createdAt = $order->created_at->copy()->setTimezone($timezone);
-            $calendarEvents->push([
-                'date' => $createdAt->toDateString(),
-                'dateTime' => $createdAt->format('Y-m-d H:i:s'),
-                'time' => $createdAt->format('H:i'),
-                'type' => 'order_created',
-                'style' => 'order-created',
-                'label' => 'Order masuk',
-                'summary' => $order->order_id,
-                'description' => "Order masuk: {$order->order_id}",
-                'url' => $canOpenOrders ? route('orders.show', $order) : null,
-            ]);
-        }
-
         $deliveryOrders = Order::query()
-            ->whereBetween('deadline', [$rangeStart->toDateString(), $rangeEnd->toDateString()])
-            ->where('status', '!=', 'Cancel')
+            ->whereBetween('deadline', [$rangeStartDate, $rangeEndDate])
+            ->where('deadline', '>=', $today)
+            ->whereNotIn('status', ['Cancel', 'Selesai'])
+            ->whereNull('completed_at')
             ->orderBy('deadline')
             ->get(['id', 'order_id', 'deadline']);
 
@@ -80,32 +65,92 @@ class CalendarController extends Controller
             ]);
         }
 
-        $statusEvents = OrderEvent::query()
-            ->with('order:id,order_id')
-            ->whereBetween('occurred_at', [$storageRangeStart, $storageRangeEnd])
-            ->oldest('occurred_at')
-            ->get();
+        $activeOrderItem = static function (Builder $query): void {
+            $query->where('status', '!=', 'Cancel')
+                ->whereHas('order', fn (Builder $orderQuery) => $orderQuery
+                    ->whereNotIn('status', ['Cancel', 'Selesai'])
+                    ->whereNull('completed_at'));
+        };
 
-        foreach ($statusEvents as $event) {
-            $occurredAt = $event->occurred_at->copy()->setTimezone($timezone);
-            $style = match ($event->type) {
-                'order_status_changed' => 'status-order',
-                'item_status_changed' => 'status-item',
-                'deadline_changed' => 'deadline-changed',
-                'item_added' => 'item-added',
-                default => 'status-item',
-            };
+        $pieceworkAssignments = PieceworkAssignment::query()
+            ->with([
+                'employee:id,employee_type',
+                'orderItem:id,order_id,product',
+                'orderItem.order:id,order_id',
+            ])
+            ->whereNull('completed_at')
+            ->whereNull('cancelled_at')
+            ->whereNotNull('target_deadline')
+            ->whereBetween('target_deadline', [$rangeStartDate, $rangeEndDate])
+            ->where('target_deadline', '>=', $today)
+            ->where(function (Builder $query) use ($activeOrderItem): void {
+                $query->whereDoesntHave('orderItem')
+                    ->orWhereHas('orderItem', $activeOrderItem);
+            })
+            ->orderBy('target_deadline')
+            ->get(['id', 'employee_id', 'order_item_id', 'product_name', 'target_deadline']);
+
+        foreach ($pieceworkAssignments as $assignment) {
+            $isProduction = $assignment->employee->employee_type === 'Tukang';
+            $eventType = $isProduction ? 'production_deadline' : 'piecework_deadline';
+            $eventStyle = $isProduction ? 'production-deadline' : 'piecework-deadline';
+            $eventLabel = $isProduction ? 'Deadline produksi' : 'Deadline borongan';
+            $deadlineDate = $assignment->target_deadline->toDateString();
+            $order = $assignment->orderItem?->order;
+            $eventSummary = $order
+                ? "{$order->order_id} · {$assignment->product_name}"
+                : $assignment->product_name;
 
             $calendarEvents->push([
-                'date' => $occurredAt->toDateString(),
-                'dateTime' => $occurredAt->format('Y-m-d H:i:s'),
-                'time' => $occurredAt->format('H:i'),
-                'type' => $event->type,
-                'style' => $style,
-                'label' => $event->title,
-                'summary' => $event->description,
-                'description' => $event->description,
-                'url' => $canOpenOrders ? route('orders.show', $event->order) : null,
+                'date' => $deadlineDate,
+                'dateTime' => $deadlineDate.' 00:00:00',
+                'time' => null,
+                'type' => $eventType,
+                'style' => $eventStyle,
+                'label' => $eventLabel,
+                'summary' => $eventSummary,
+                'description' => "{$eventLabel}: {$eventSummary}",
+                'url' => $canOpenOrders && $order ? route('orders.show', $order) : null,
+            ]);
+        }
+
+        $subcontractorAssignments = SubcontractorAssignment::query()
+            ->with([
+                'subcontractor:id,name',
+                'orderItem:id,order_id,product',
+                'orderItem.order:id,order_id',
+            ])
+            ->whereNull('cancelled_at')
+            ->whereColumn('qty_completed', '<', 'assigned_quantity')
+            ->whereNotNull('target_deadline')
+            ->whereBetween('target_deadline', [$rangeStartDate, $rangeEndDate])
+            ->where('target_deadline', '>=', $today)
+            ->whereHas('orderItem', $activeOrderItem)
+            ->orderBy('target_deadline')
+            ->get([
+                'id',
+                'order_item_id',
+                'subcontractor_id',
+                'assigned_quantity',
+                'qty_completed',
+                'target_deadline',
+            ]);
+
+        foreach ($subcontractorAssignments as $assignment) {
+            $deadlineDate = $assignment->target_deadline->toDateString();
+            $order = $assignment->orderItem->order;
+            $eventSummary = "{$order->order_id} · {$assignment->orderItem->product} · {$assignment->subcontractor->name}";
+
+            $calendarEvents->push([
+                'date' => $deadlineDate,
+                'dateTime' => $deadlineDate.' 00:00:00',
+                'time' => null,
+                'type' => 'subcontractor_deadline',
+                'style' => 'subcontractor-deadline',
+                'label' => 'Deadline subkon',
+                'summary' => $eventSummary,
+                'description' => "Deadline subkon: {$eventSummary}",
+                'url' => $canOpenOrders ? route('orders.show', $order) : null,
             ]);
         }
 
@@ -119,7 +164,6 @@ class CalendarController extends Controller
         );
 
         $eventsByDate = $calendarEvents->groupBy('date');
-        $today = $localNow->toDateString();
         $upcomingEvents = $monthlyEvents
             ->filter(fn (array $event): bool => $event['date'] >= $today)
             ->sortBy('dateTime')
@@ -127,16 +171,10 @@ class CalendarController extends Controller
             ->values();
 
         $summary = [
-            'incoming' => $monthlyEvents->where('type', 'order_created')->count(),
             'delivery' => $monthlyEvents->where('type', 'delivery_target')->count(),
-            'status' => $monthlyEvents->whereIn('type', [
-                'order_status_changed',
-                'item_status_changed',
-            ])->count(),
-            'other' => $monthlyEvents->whereIn('type', [
-                'deadline_changed',
-                'item_added',
-            ])->count(),
+            'production' => $monthlyEvents->where('type', 'production_deadline')->count(),
+            'piecework' => $monthlyEvents->where('type', 'piecework_deadline')->count(),
+            'subcontractor' => $monthlyEvents->where('type', 'subcontractor_deadline')->count(),
         ];
 
         $monthNames = [
@@ -146,12 +184,10 @@ class CalendarController extends Controller
         $monthLabel = $monthNames[$monthStart->month - 1].' '.$monthStart->year;
         $weekdays = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
         $legend = [
-            ['style' => 'order-created', 'label' => 'Order masuk'],
             ['style' => 'delivery-target', 'label' => 'Target kirim'],
-            ['style' => 'status-order', 'label' => 'Status order'],
-            ['style' => 'status-item', 'label' => 'Status produk'],
-            ['style' => 'deadline-changed', 'label' => 'Perubahan target'],
-            ['style' => 'item-added', 'label' => 'Produk ditambahkan'],
+            ['style' => 'production-deadline', 'label' => 'Deadline produksi'],
+            ['style' => 'piecework-deadline', 'label' => 'Deadline borongan'],
+            ['style' => 'subcontractor-deadline', 'label' => 'Deadline subkon'],
         ];
 
         return view('calendar.index', [

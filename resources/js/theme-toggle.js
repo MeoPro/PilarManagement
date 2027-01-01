@@ -18,6 +18,14 @@ const updateThemeToggleButtons = () => {
                 : choice === rootElement.dataset.theme,
         ));
     });
+
+    const selectedChoice = rootElement.dataset.themePreference === 'system'
+        ? 'system'
+        : rootElement.dataset.theme;
+
+    document.querySelectorAll('[data-theme-choice-group]').forEach((group) => {
+        group.dataset.selectedChoice = selectedChoice;
+    });
 };
 
 const applyTheme = (theme) => {

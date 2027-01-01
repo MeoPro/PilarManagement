@@ -1,7 +1,10 @@
 <?php
 
 use App\Models\Guest;
+use App\Models\Employee;
 use App\Models\Order;
+use App\Models\PieceworkAssignment;
+use App\Models\SubcontractorAssignment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -14,7 +17,7 @@ test('calendar redirects unauthenticated visitors to login', function () {
         ->assertRedirect(route('login'));
 });
 
-test('calendar marks order registration and delivery target dates', function () {
+test('calendar shows future delivery targets but excludes order history', function () {
     $this->travelTo('2026-03-10 11:00:00');
     $admin = User::factory()->admin()->create();
     $guest = Guest::create(['name' => 'Calendar Guest']);
@@ -29,12 +32,13 @@ test('calendar marks order registration and delivery target dates', function () 
 
     $response = $this->actingAs($admin)->get(route('calendar.index', ['month' => '2026-03']));
 
-    $response->assertSeeText('Order masuk: CAL-INCOMING')
+    $response->assertSeeText('Kalender Aktivitas')
         ->assertSeeText('Target kirim: CAL-INCOMING')
+        ->assertDontSeeText('Order masuk')
         ->assertSee(route('orders.show', $order), false);
 });
 
-test('calendar does not mark a cancelled order for delivery', function () {
+test('calendar excludes cancelled orders and order-registration history', function () {
     $this->travelTo('2026-03-10 11:00:00');
     $admin = User::factory()->admin()->create();
     $guest = Guest::create(['name' => 'Cancelled Calendar Guest']);
@@ -49,11 +53,11 @@ test('calendar does not mark a cancelled order for delivery', function () {
 
     $response = $this->actingAs($admin)->get(route('calendar.index', ['month' => '2026-03']));
 
-    $response->assertSeeText('Order masuk: CAL-CANCELLED')
-        ->assertDontSeeText('Target kirim: CAL-CANCELLED');
+    $response->assertDontSeeText('CAL-CANCELLED')
+        ->assertDontSeeText('Order masuk');
 });
 
-test('order and production status changes appear on the calendar', function () {
+test('calendar excludes order status history but keeps upcoming delivery targets', function () {
     Storage::fake('public');
     $this->travelTo('2026-03-10 11:00:00');
     $admin = User::factory()->admin()->create();
@@ -125,11 +129,85 @@ test('order and production status changes appear on the calendar', function () {
 
     $calendarResponse = $this->get(route('calendar.index', ['month' => '2026-03']));
 
-    $calendarResponse->assertSeeText('CAL-STATUS: None -> Proses Produksi')
-        ->assertSeeText('CAL-STATUS - Side Table: None -> Produksi')
-        ->assertSeeText('Target pengiriman diubah')
-        ->assertSeeText('Perubahan status')
-        ->assertSeeText('Perubahan lain');
+    $calendarResponse->assertSeeText('Target kirim: CAL-STATUS')
+        ->assertDontSeeText('Proses Produksi')
+        ->assertDontSeeText('Target pengiriman diubah')
+        ->assertDontSeeText('Perubahan status');
+});
+
+test('calendar shows upcoming active production, piecework, and subcontractor deadlines only', function () {
+    $this->travelTo('2026-03-10 11:00:00');
+    $admin = User::factory()->admin()->create();
+    $guest = Guest::create(['name' => 'Calendar Work Guest']);
+    $order = Order::create([
+        'order_id' => 'CAL-WORK',
+        'guest_id' => $guest->id,
+        'guest_name' => $guest->name,
+        'total_order' => 100,
+        'deadline' => '2026-03-20',
+        'status' => 'Produksi',
+    ]);
+    $orderItem = $order->items()->create([
+        'product' => 'Calendar Work Product',
+        'qty' => 5,
+        'price' => 100,
+        'source' => 'Order',
+        'status' => 'Produksi',
+    ]);
+    $tukang = Employee::factory()->create([
+        'business_unit' => User::UNIT_FACTORY,
+        'employee_type' => 'Tukang',
+    ]);
+    $borongan = Employee::factory()->create([
+        'business_unit' => User::UNIT_BALI,
+        'employee_type' => 'Borongan',
+    ]);
+
+    PieceworkAssignment::factory()->for($tukang)->create([
+        'order_item_id' => $orderItem->id,
+        'product_name' => 'Produksi Mendatang',
+        'target_deadline' => '2026-03-15',
+    ]);
+    PieceworkAssignment::factory()->for($borongan)->create([
+        'order_item_id' => $orderItem->id,
+        'product_name' => 'Borongan Mendatang',
+        'target_deadline' => '2026-03-16',
+    ]);
+    PieceworkAssignment::factory()->for($tukang)->create([
+        'product_name' => 'Produksi Lampau',
+        'target_deadline' => '2026-03-09',
+    ]);
+    PieceworkAssignment::factory()->for($tukang)->create([
+        'product_name' => 'Produksi Selesai',
+        'target_deadline' => '2026-03-17',
+        'completed_at' => '2026-03-09 15:00:00',
+    ]);
+    SubcontractorAssignment::factory()->forOrderItem($orderItem)->create([
+        'assigned_quantity' => 2,
+        'qty_completed' => 1,
+        'target_deadline' => '2026-03-18',
+        'unit_price' => 1000,
+    ]);
+    SubcontractorAssignment::factory()->forOrderItem($orderItem)->create([
+        'assigned_quantity' => 1,
+        'qty_completed' => 1,
+        'target_deadline' => '2026-03-19',
+        'unit_price' => 1000,
+    ]);
+
+    $response = $this->actingAs($admin)
+        ->get(route('calendar.index', ['month' => '2026-03']));
+
+    $response->assertSeeText('Target kirim: CAL-WORK')
+        ->assertSeeText('Deadline produksi')
+        ->assertSeeText('Produksi Mendatang')
+        ->assertSeeText('Deadline borongan')
+        ->assertSeeText('Borongan Mendatang')
+        ->assertSeeText('Deadline subkon')
+        ->assertSeeText('Calendar Work Product')
+        ->assertDontSeeText('Produksi Lampau')
+        ->assertDontSeeText('Produksi Selesai')
+        ->assertDontSeeText('Perubahan status');
 });
 
 test('formatted prices are normalized before order validation', function () {

@@ -1,13 +1,13 @@
 @extends('layouts.admin')
 
-@section('title', 'Kalender Order')
+@section('title', 'Kalender Aktivitas')
 
 @section('content')
     <div class="page-heading">
         <div>
             <p class="page-eyebrow">Jadwal operasional</p>
-            <h1>Kalender Order</h1>
-            <p>Order masuk, target pengiriman, dan riwayat perubahan order.</p>
+            <h1>Kalender Aktivitas</h1>
+            <p>Target kirim dan deadline pekerjaan aktif yang akan datang.</p>
         </div>
         @if(auth()->user()->canAccessMenu('orders'))
             <a class="btn btn-primary" href="{{ route('orders.create') }}">Buat order</a>
@@ -75,21 +75,21 @@
             <section class="calendar-panel calendar-summary">
                 <h2>Ringkasan {{ $monthLabel }}</h2>
                 <div class="calendar-summary-grid">
-                    <div class="calendar-summary-card is-order-created">
-                        <span>Order masuk</span>
-                        <strong>{{ $summary['incoming'] }}</strong>
-                    </div>
                     <div class="calendar-summary-card is-delivery-target">
                         <span>Target kirim</span>
                         <strong>{{ $summary['delivery'] }}</strong>
                     </div>
-                    <div class="calendar-summary-card is-status-order">
-                        <span>Perubahan status</span>
-                        <strong>{{ $summary['status'] }}</strong>
+                    <div class="calendar-summary-card is-production-deadline">
+                        <span>Deadline produksi</span>
+                        <strong>{{ $summary['production'] }}</strong>
                     </div>
-                    <div class="calendar-summary-card is-item-added">
-                        <span>Perubahan lain</span>
-                        <strong>{{ $summary['other'] }}</strong>
+                    <div class="calendar-summary-card is-piecework-deadline">
+                        <span>Deadline borongan</span>
+                        <strong>{{ $summary['piecework'] }}</strong>
+                    </div>
+                    <div class="calendar-summary-card is-subcontractor-deadline">
+                        <span>Deadline subkon</span>
+                        <strong>{{ $summary['subcontractor'] }}</strong>
                     </div>
                 </div>
             </section>

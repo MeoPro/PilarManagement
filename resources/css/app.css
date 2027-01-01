@@ -653,6 +653,10 @@ body.is-navigating .navigation-progress span {
     box-shadow: 0 4px 10px rgb(15 23 42 / 10%);
 }
 
+.catalog-stock-menu {
+    display: none;
+}
+
 .page-container form.orders-filter-form {
     gap: 10px;
 }
@@ -984,26 +988,69 @@ body.is-navigating .navigation-progress span {
 }
 
 .profile-theme-options {
+    position: relative;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
+    align-items: center;
+    gap: 0;
+    overflow: hidden;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    background: #f1f5f9;
+    padding: 3px;
+    isolation: isolate;
+}
+
+.profile-theme-options-thumb {
+    position: absolute;
+    z-index: 0;
+    top: 3px;
+    left: 3px;
+    width: calc((100% - 6px) / 3);
+    height: calc(100% - 6px);
+    border-radius: 9px;
+    background: #4f46e5;
+    box-shadow: 0 2px 6px rgb(79 70 229 / 25%);
+    transition: transform 220ms ease;
+}
+
+.profile-theme-options[data-selected-choice="light"] .profile-theme-options-thumb {
+    transform: translateX(100%);
+}
+
+.profile-theme-options[data-selected-choice="dark"] .profile-theme-options-thumb {
+    transform: translateX(200%);
 }
 
 .profile-theme-options button {
+    position: relative;
+    z-index: 1;
     min-height: 38px;
-    border: 1px solid #e2e8f0;
-    border-radius: 9px;
-    background: #f8fafc;
+    min-width: 0;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
     color: #475569;
     cursor: pointer;
     font-size: 12px;
     font-weight: 600;
+    transition: color 180ms ease;
 }
 
 .profile-theme-options button[aria-pressed="true"] {
-    border-color: #6366f1;
-    background: #eef2ff;
-    color: #4338ca;
+    color: #fff;
+}
+
+.profile-theme-options button:focus-visible {
+    outline: 2px solid #4f46e5;
+    outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .profile-theme-options-thumb,
+    .profile-theme-options button {
+        transition: none;
+    }
 }
 
 .profile-logout-form {
@@ -2543,7 +2590,7 @@ form.cashbond-create-form > .cashbond-form-field input {
 .page-container {
     width: min(100% - 60px, 1480px);
     margin: 0 auto;
-    padding: 30px 0 0;
+    padding: 30px 0 36px;
 }
 
 .page-container h1 {
@@ -3906,15 +3953,22 @@ form.cashbond-create-form > .cashbond-form-field input {
 }
 
 :root[data-theme="dark"] .profile-theme-options button {
-    border-color: var(--theme-border);
-    background: var(--theme-raised);
+    border-color: transparent;
+    background: transparent;
     color: var(--theme-text);
 }
 
+:root[data-theme="dark"] .profile-theme-options {
+    border-color: var(--theme-border);
+    background: var(--theme-raised);
+}
+
+:root[data-theme="dark"] .profile-theme-options-thumb {
+    background: #4338ca;
+}
+
 :root[data-theme="dark"] .profile-theme-options button[aria-pressed="true"] {
-    border-color: #6366f1;
-    background: #312e81;
-    color: #e0e7ff;
+    color: #fff;
 }
 
 :root[data-theme="dark"] .profile-timezone-form select {
@@ -4113,13 +4167,6 @@ form.cashbond-create-form > .cashbond-form-field input {
     background: currentColor;
 }
 
-.calendar-event.is-order-created,
-.calendar-summary-card.is-order-created {
-    border-color: #bfdbfe;
-    background: #eff6ff;
-    color: #1d4ed8;
-}
-
 .calendar-event.is-delivery-target,
 .calendar-summary-card.is-delivery-target {
     border-color: #fde68a;
@@ -4127,35 +4174,25 @@ form.cashbond-create-form > .cashbond-form-field input {
     color: #a16207;
 }
 
-.calendar-event.is-status-order,
-.calendar-summary-card.is-status-order {
+.calendar-event.is-production-deadline,
+.calendar-summary-card.is-production-deadline {
     border-color: #ddd6fe;
     background: #f5f3ff;
     color: #6d28d9;
 }
 
-.calendar-event.is-status-item {
+.calendar-event.is-piecework-deadline,
+.calendar-summary-card.is-piecework-deadline {
+    border-color: #bfdbfe;
+    background: #eff6ff;
+    color: #1d4ed8;
+}
+
+.calendar-event.is-subcontractor-deadline,
+.calendar-summary-card.is-subcontractor-deadline {
     border-color: #a7f3d0;
     background: #ecfdf5;
     color: #047857;
-}
-
-.calendar-event.is-deadline-changed {
-    border-color: #fecaca;
-    background: #fef2f2;
-    color: #b91c1c;
-}
-
-.calendar-event.is-item-added {
-    border-color: #c7d2fe;
-    background: #eef2ff;
-    color: #4338ca;
-}
-
-.calendar-summary-card.is-item-added {
-    border-color: #c7d2fe;
-    background: #eef2ff;
-    color: #4338ca;
 }
 
 .calendar-more {
@@ -8835,8 +8872,8 @@ form.cashbond-create-form > button {
     color: #c7d2fe;
 }
 
-:root[data-theme="dark"] .calendar-event.is-order-created,
-:root[data-theme="dark"] .calendar-summary-card.is-order-created,
+:root[data-theme="dark"] .calendar-event.is-piecework-deadline,
+:root[data-theme="dark"] .calendar-summary-card.is-piecework-deadline,
 :root[data-theme="dark"] .revenue-direction-badge.is-revenue,
 :root[data-theme="dark"] .order-status-pill.is-processing,
 :root[data-theme="dark"] .order-status-pill.is-distribution {
@@ -8856,10 +8893,8 @@ form.cashbond-create-form > button {
     color: #fde68a;
 }
 
-:root[data-theme="dark"] .calendar-event.is-status-order,
-:root[data-theme="dark"] .calendar-summary-card.is-status-order,
-:root[data-theme="dark"] .calendar-event.is-item-added,
-:root[data-theme="dark"] .calendar-summary-card.is-item-added,
+:root[data-theme="dark"] .calendar-event.is-production-deadline,
+:root[data-theme="dark"] .calendar-summary-card.is-production-deadline,
 :root[data-theme="dark"] .status-badge,
 :root[data-theme="dark"] .order-status-pill.is-finishing {
     border-color: #4338ca;
@@ -8867,7 +8902,8 @@ form.cashbond-create-form > button {
     color: #c7d2fe;
 }
 
-:root[data-theme="dark"] .calendar-event.is-status-item,
+:root[data-theme="dark"] .calendar-event.is-subcontractor-deadline,
+:root[data-theme="dark"] .calendar-summary-card.is-subcontractor-deadline,
 :root[data-theme="dark"] .piecework-assignment-status.is-completed,
 :root[data-theme="dark"] .factory-complete-badge,
 :root[data-theme="dark"] .revenue-direction-badge.is-incoming,
@@ -9580,6 +9616,43 @@ form.order-item-cancellation button,
         width: auto;
         max-width: 100%;
         padding: 18px 12px 0;
+    }
+
+    .page-container form.catalog-stock-filter > label,
+    .page-container form.catalog-stock-filter > select,
+    .page-container form.catalog-stock-filter > button {
+        display: none;
+    }
+
+    .page-container .catalog-stock-menu {
+        display: grid;
+        flex: 1 1 100%;
+        gap: 6px;
+    }
+
+    .page-container .catalog-stock-menu a {
+        display: block;
+        border-radius: 10px;
+        padding: 11px 12px;
+        color: #64748b;
+        font-size: 14px;
+        font-weight: 600;
+        text-decoration: none;
+        transition: background-color 150ms ease, color 150ms ease;
+    }
+
+    .page-container .catalog-stock-menu a[aria-current="page"] {
+        background: #eef2ff;
+        color: #4f46e5;
+    }
+
+    :root[data-theme="dark"] .page-container .catalog-stock-menu a {
+        color: #aab4c4;
+    }
+
+    :root[data-theme="dark"] .page-container .catalog-stock-menu a[aria-current="page"] {
+        background: #292847;
+        color: #c7c3ff;
     }
 
     .page-container > *,

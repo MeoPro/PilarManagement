@@ -87,8 +87,8 @@
                 <a class="dashboard-card" href="{{ route('calendar.index') }}">
                     <span class="dashboard-card-icon"><x-layout.icon name="calendar" /></span>
                     <span class="dashboard-card-copy">
-                        <strong>Kalender Order</strong>
-                        <small>Pantau jadwal dan perubahan status</small>
+                        <strong>Kalender Aktivitas</strong>
+                        <small>Pantau target kirim dan deadline pekerjaan</small>
                     </span>
                 </a>
             @endif
@@ -219,8 +219,8 @@
             <a class="dashboard-card" href="{{ route('calendar.index') }}">
                 <span class="dashboard-card-icon"><x-layout.icon name="calendar" /></span>
                 <span class="dashboard-card-copy">
-                    <strong>Kalender Order</strong>
-                    <small>Pantau order masuk, target kirim, dan perubahan status</small>
+                    <strong>Kalender Aktivitas</strong>
+                    <small>Pantau target kirim dan deadline pekerjaan</small>
                 </span>
             </a>
         @endif

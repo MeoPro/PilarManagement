@@ -48,6 +48,8 @@ test('profil admin hanya menampilkan absensi dan activity log milik akun aktif',
         ->assertSeeText($admin->name)
         ->assertSeeText('15 Nov 2026')
         ->assertSeeText('Aktivitas milik saya')
+        ->assertSee('data-theme-choice-group', false)
+        ->assertSee('profile-theme-options-thumb', false)
         ->assertSeeText('Foto Pagi 1')
         ->assertSee(route('kanban.attendance.session-photos.show', [$attendance, 'morning', 1]), false)
         ->assertDontSeeText('AKTIVITAS_ADMIN_LAIN_PRIVATE')

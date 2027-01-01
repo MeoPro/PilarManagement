@@ -206,7 +206,7 @@ class User extends Authenticatable
     public static function menuOptionsForUnit(?string $unit): array
     {
         $sharedMenus = [
-            'calendar' => 'Kalender Order',
+            'calendar' => 'Kalender Aktivitas',
             'orders' => 'Daftar Order',
             'revenue' => 'Omzet',
             'order_products' => 'Produk Orderan',

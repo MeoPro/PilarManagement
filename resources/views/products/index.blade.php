@@ -12,7 +12,7 @@
         <a href="{{ route('products.create') }}" class="btn btn-primary">+ Tambah Produk</a>
     </div>
 
-    <form method="GET" action="{{ route('products.index') }}" class="order-list-filters">
+    <form method="GET" action="{{ route('products.index') }}" class="order-list-filters catalog-stock-filter">
         <label for="catalog-stock-filter">Stok</label>
         <select id="catalog-stock-filter" name="stock">
             <option value="all" @selected($stockFilter === 'all')>Semua produk</option>
@@ -20,6 +20,11 @@
             <option value="empty" @selected($stockFilter === 'empty')>Belum ada stok</option>
         </select>
         <button type="submit" class="btn">Terapkan</button>
+        <nav class="catalog-stock-menu" aria-label="Filter stok produk">
+            <a href="{{ route('products.index', ['stock' => 'all']) }}" @if($stockFilter === 'all') aria-current="page" @endif>Semua produk</a>
+            <a href="{{ route('products.index', ['stock' => 'available']) }}" @if($stockFilter === 'available') aria-current="page" @endif>Ada stok</a>
+            <a href="{{ route('products.index', ['stock' => 'empty']) }}" @if($stockFilter === 'empty') aria-current="page" @endif>Belum ada stok</a>
+        </nav>
     </form>
 
     @if(session('success'))

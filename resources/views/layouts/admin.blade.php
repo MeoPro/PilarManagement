@@ -32,7 +32,7 @@
             'Pengaturan' => [],
         ];
         $unitMenus = [
-            'calendar' => ['group' => 'Operasional', 'label' => 'Kalender Order', 'route' => 'calendar.index', 'icon' => 'calendar', 'active' => 'calendar.index'],
+            'calendar' => ['group' => 'Operasional', 'label' => 'Kalender Aktivitas', 'route' => 'calendar.index', 'icon' => 'calendar', 'active' => 'calendar.index'],
             'orders' => ['group' => 'Orderan', 'label' => 'Daftar Order', 'route' => 'orders.index', 'icon' => 'orders', 'active' => 'orders.*'],
             'revenue' => ['group' => 'Analisis', 'label' => 'Omzet', 'route' => 'revenue.index', 'icon' => 'reports', 'active' => 'revenue.*'],
             'products' => ['group' => 'Operasional', 'label' => 'Katalog Produk', 'route' => 'products.index', 'icon' => 'products', 'active' => 'products.*'],
@@ -480,7 +480,8 @@
 
                             <div class="profile-theme-settings">
                                 <span>Tampilan</span>
-                                <div class="profile-theme-options" role="group" aria-label="Pilih tampilan">
+                                <div class="profile-theme-options" role="group" aria-label="Pilih tampilan" data-theme-choice-group>
+                                    <span class="profile-theme-options-thumb" aria-hidden="true"></span>
                                     <button type="button" data-theme-choice="system" aria-pressed="false">Perangkat</button>
                                     <button type="button" data-theme-choice="light" aria-pressed="false">Terang</button>
                                     <button type="button" data-theme-choice="dark" aria-pressed="false">Gelap</button>
