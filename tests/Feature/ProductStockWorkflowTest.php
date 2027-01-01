@@ -1261,6 +1261,7 @@ test('SPK stock requires a subcontractor when its source is a subcontractor', fu
 });
 
 test('stock losses deduct stock and record an SPK reference', function () {
+    $this->travelTo('2026-12-23 10:00:00');
     $factoryAdmin = User::factory()->factoryAdmin()->create([
         'accessible_menus' => ['stock_losses'],
     ]);
@@ -1269,6 +1270,30 @@ test('stock losses deduct stock and record an SPK reference', function () {
         'factory_sale_price' => 40000,
     ]);
     ProductStock::create([
+        'product_id' => $product->id,
+        'business_unit' => User::UNIT_FACTORY,
+        'stock_stage' => ProductStock::STAGE_FINISHED,
+        'quantity' => 5,
+    ]);
+    view()->share('activeBusinessUnit', User::UNIT_FACTORY);
+
+    $this->actingAs($factoryAdmin)
+        ->get(route('stock-losses.index'))
+        ->assertSee('data-stock-stages="finished"', false);
+
+    $this->actingAs($factoryAdmin)
+        ->from(route('stock-losses.index'))
+        ->post(route('stock-losses.store'), [
+            'product_id' => $product->id,
+            'stock_stage' => ProductStock::STAGE_RAW,
+            'quantity' => 1,
+            'loss_type' => 'Rusak',
+            'occurred_at' => '2026-12-23',
+        ])
+        ->assertSessionHasErrors('stock_stage');
+
+    $this->assertDatabaseCount('stock_losses', 0);
+    $this->assertDatabaseHas('product_stocks', [
         'product_id' => $product->id,
         'business_unit' => User::UNIT_FACTORY,
         'stock_stage' => ProductStock::STAGE_FINISHED,
@@ -1304,6 +1329,34 @@ test('stock losses deduct stock and record an SPK reference', function () {
     $loss = StockLoss::query()->firstOrFail();
     expect($loss->reference_number)->toStartWith('KRG-20261223-');
 
+    ProductStock::create([
+        'product_id' => $product->id,
+        'business_unit' => User::UNIT_FACTORY,
+        'stock_stage' => ProductStock::STAGE_RAW,
+        'quantity' => 4,
+    ]);
+
+    $this->actingAs($factoryAdmin)
+        ->get(route('stock-losses.index'))
+        ->assertSee('data-stock-stages="finished,raw"', false);
+
+    $this->actingAs($factoryAdmin)
+        ->post(route('stock-losses.store'), [
+            'product_id' => $product->id,
+            'stock_stage' => ProductStock::STAGE_RAW,
+            'quantity' => 1,
+            'loss_type' => 'Hilang',
+            'occurred_at' => '2026-12-23',
+        ])
+        ->assertRedirect(route('stock-losses.index'));
+
+    $this->assertDatabaseHas('product_stocks', [
+        'product_id' => $product->id,
+        'business_unit' => User::UNIT_FACTORY,
+        'stock_stage' => ProductStock::STAGE_RAW,
+        'quantity' => 3,
+    ]);
+
     $this->post(route('stock-losses.store'), [
         'product_id' => $product->id,
         'stock_stage' => ProductStock::STAGE_FINISHED,
@@ -1319,7 +1372,7 @@ test('stock losses deduct stock and record an SPK reference', function () {
         'stock_stage' => ProductStock::STAGE_FINISHED,
         'quantity' => 2,
     ]);
-    expect(StockLoss::query()->count())->toBe(1);
+    expect(StockLoss::query()->count())->toBe(2);
 });
 
 test('stock transfer rejects unavailable quantities without changing either balance', function () {

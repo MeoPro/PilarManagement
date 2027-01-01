@@ -12,34 +12,43 @@
     </div>
 
     <form action="{{ route('admin.activity-log.index') }}" method="GET" class="search-form activity-filter-form">
-        <select name="user_id" aria-label="Filter admin">
+        <label class="activity-filter-field">
+            <span>Admin</span>
+            <select name="user_id" aria-label="Filter admin">
             <option value="">Semua Admin</option>
             @foreach($admins as $admin)
                 <option value="{{ $admin->id }}" @selected((string) ($filters['user_id'] ?? '') === (string) $admin->id)>
                     {{ $admin->name }} · {{ $admin->business_unit === 'factory' ? 'Factory' : 'Bali' }}
                 </option>
             @endforeach
-        </select>
+            </select>
+        </label>
 
-        <select name="business_unit" aria-label="Filter unit">
+        <label class="activity-filter-field">
+            <span>Unit</span>
+            <select name="business_unit" aria-label="Filter unit">
             <option value="">Semua Unit</option>
             <option value="bali" @selected(($filters['business_unit'] ?? '') === 'bali')>Pilar Bali</option>
             <option value="factory" @selected(($filters['business_unit'] ?? '') === 'factory')>Pilar Factory</option>
-        </select>
+            </select>
+        </label>
 
-        <select name="action" aria-label="Filter aksi">
+        <label class="activity-filter-field">
+            <span>Aksi</span>
+            <select name="action" aria-label="Filter aksi">
             <option value="">Semua Aksi</option>
             @foreach($actions as $action)
                 <option value="{{ $action }}" @selected(($filters['action'] ?? '') === $action)>{{ $action }}</option>
             @endforeach
-        </select>
+            </select>
+        </label>
 
-        <label>
-            Dari tanggal
+        <label class="activity-filter-field">
+            <span>Dari tanggal</span>
             <input type="date" name="from" value="{{ $filters['from'] ?? '' }}">
         </label>
-        <label>
-            Sampai tanggal
+        <label class="activity-filter-field">
+            <span>Sampai tanggal</span>
             <input type="date" name="to" value="{{ $filters['to'] ?? '' }}">
         </label>
         <button type="submit" class="btn primary">Filter</button>

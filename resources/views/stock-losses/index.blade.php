@@ -24,10 +24,14 @@
             @csrf
             <div class="stock-loss-form-field">
                 <label for="stock-loss-product">Produk</label>
-                <select id="stock-loss-product" name="product_id" required>
+                <select id="stock-loss-product" name="product_id" data-stock-loss-product required>
                 <option value="">Pilih produk</option>
                 @foreach($products as $product)
-                    <option value="{{ $product->id }}" @selected((string) old('product_id') === (string) $product->id)>
+                    <option
+                        value="{{ $product->id }}"
+                        data-stock-stages="{{ $product->stockBalances->pluck('stock_stage')->sort()->implode(',') }}"
+                        @selected((string) old('product_id') === (string) $product->id)
+                    >
                         {{ $product->name }}{{ $product->sku ? ' · '.$product->sku : '' }}
                     </option>
                 @endforeach
@@ -36,10 +40,15 @@
 
             <div class="stock-loss-form-field">
                 <label for="stock-loss-stage">Kondisi stok</label>
-                <select id="stock-loss-stage" name="stock_stage" required>
-                    <option value="finished" @selected(old('stock_stage', 'finished') === 'finished')>Selesai finishing</option>
-                    <option value="raw" @selected(old('stock_stage') === 'raw')>Mentah / belum finishing</option>
+                <select
+                    id="stock-loss-stage"
+                    data-stock-loss-stage
+                    data-initial-stage="{{ old('stock_stage') }}"
+                    disabled
+                >
+                    <option value="">Pilih produk terlebih dahulu</option>
                 </select>
+                <input type="hidden" name="stock_stage" data-stock-loss-stage-value value="{{ old('stock_stage') }}">
             </div>
 
             <div class="stock-loss-form-field">
@@ -61,7 +70,7 @@
                 <input id="stock-loss-date" type="date" name="occurred_at" value="{{ old('occurred_at', $today) }}" required>
             </div>
 
-            <div class="stock-loss-form-field">
+            <div class="stock-loss-form-field stock-loss-form-field-wide">
                 <label for="stock-loss-note">Keterangan</label>
                 <textarea id="stock-loss-note" name="note" rows="3" maxlength="2000">{{ old('note') }}</textarea>
             </div>

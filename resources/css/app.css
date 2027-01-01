@@ -1091,7 +1091,7 @@ body.is-navigating .navigation-progress span {
     }
 }
 
-/* Compact Cashbond entry and keep its fields on a shared two-column grid. */
+/* Keep Cashbond entry fields aligned across three columns on wide screens. */
 .page-container .employee-form-card {
     max-width: 980px;
     margin: 0 0 24px;
@@ -1101,7 +1101,7 @@ body.is-navigating .navigation-progress span {
 .page-container .employee-form-card .cashbond-create-form {
     display: grid !important;
     width: 100%;
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
     align-items: end;
     gap: 14px 18px;
     margin-top: 16px;
@@ -1110,7 +1110,7 @@ body.is-navigating .navigation-progress span {
 form.cashbond-create-form {
     display: grid !important;
     width: min(100%, 760px);
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
     align-items: end;
     gap: 14px 18px;
 }
@@ -1139,7 +1139,7 @@ form.cashbond-create-form > .cashbond-form-field input {
 
 /* Performance reports use separate cards with consistent gaps and aligned controls. */
 .page-container form.performance-filter-form {
-    width: fit-content;
+    width: 100%;
     max-width: 100%;
     align-items: end;
     gap: 14px;
@@ -1154,6 +1154,7 @@ form.cashbond-create-form > .cashbond-form-field input {
 
 .page-container .performance-filter-form button {
     margin: 0;
+    margin-left: auto;
 }
 
 .page-container .performance-unit-reports {
@@ -1469,7 +1470,7 @@ form.cashbond-create-form > .cashbond-form-field input {
 
 .page-container .employee-form-card .cashbond-create-form {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: end;
     gap: 14px 16px;
 }
@@ -1868,11 +1869,25 @@ form.cashbond-create-form > .cashbond-form-field input {
     align-self: end;
 }
 
+.page-container form.expense-filter-form {
+    width: 100%;
+    justify-content: flex-end;
+}
+
+.page-container .expense-filter-form .filter-menu-tabs {
+    flex: 0 1 auto;
+}
+
 :root[data-theme="dark"] .product-stock-filter-bar,
 :root[data-theme="dark"] .page-container form.attendance-unit-filter,
 :root[data-theme="dark"] .page-container form.payroll-period-filter {
     border-color: #374151;
     background: #171d28;
+}
+
+:root[data-theme="dark"] .product-stock-filter-bar {
+    border: 0;
+    background: transparent;
 }
 
 :root[data-theme="dark"] .product-stock-filter-bar small,
@@ -2384,10 +2399,11 @@ form.cashbond-create-form > .cashbond-form-field input {
     gap: 12px;
     min-width: 0;
     overflow-x: auto;
+    overflow-y: hidden;
     margin: 0;
     padding: 0 4px 10px;
     overscroll-behavior-inline: contain;
-    scrollbar-width: thin;
+    scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
 }
 
@@ -2398,6 +2414,10 @@ form.cashbond-create-form > .cashbond-form-field input {
 
 .filter-menu-select,
 .filter-menu-field {
+    display: none !important;
+}
+
+.filter-menu-only > button[type="submit"] {
     display: none !important;
 }
 
@@ -2858,6 +2878,10 @@ form.cashbond-create-form > .cashbond-form-field input {
 
 .attendance-schedule-card > .muted {
     margin: 24px 0 0;
+}
+
+.attendance-schedule-card > .form-actions {
+    margin-top: 12px;
 }
 
 .sidebar-order-group + .sidebar-order-group {
@@ -3873,11 +3897,20 @@ form.cashbond-create-form > .cashbond-form-field input {
         top: 46px;
         left: 0;
         width: min(80vw, 280px);
+        max-height: calc(100vh - 72px);
+        max-height: calc(100dvh - 72px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
         border: 1px solid #e5e7eb;
         border-radius: 12px;
         background: #fff;
         padding: 14px;
         box-shadow: 0 12px 28px rgb(17 24 39 / 14%);
+    }
+
+    body:has(.mobile-menu[open]) {
+        overflow: hidden;
     }
 
     .mobile-menu-panel .navigation-group + .navigation-group {
@@ -5939,6 +5972,31 @@ form.cashbond-create-form > .cashbond-form-field input {
     gap: 5px;
     color: #6b7280;
     font-size: 12px;
+}
+
+.activity-filter-form > .activity-filter-field {
+    flex: 1 1 160px;
+    min-width: 145px;
+}
+
+.activity-filter-form > .filter-menu-tabs {
+    flex: 1 1 160px;
+}
+
+.activity-filter-form > .activity-filter-field select,
+.activity-filter-form > .activity-filter-field input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+}
+
+.activity-filter-form > button,
+.activity-filter-form > .btn {
+    align-self: end;
+    min-height: 42px;
+    margin: 0;
+    white-space: nowrap;
 }
 
 .sr-only {
@@ -8361,7 +8419,7 @@ form.cashbond-create-form > .cashbond-form-unit-field {
 }
 
 form.cashbond-create-form > button {
-    grid-column: 2;
+    grid-column: 3;
     justify-self: start;
     min-height: 42px;
     margin: 0;
@@ -8427,10 +8485,18 @@ form.cashbond-create-form > button {
 }
 
 .page-container .revenue-filter-form > button {
+    display: inline-flex;
+    box-sizing: border-box;
     width: auto !important;
+    height: 42px;
+    min-height: 42px;
     min-width: 0;
+    align-items: center;
+    justify-content: center;
+    align-self: end;
     justify-self: start;
-    padding-inline: 16px;
+    margin: 0;
+    padding: 0 16px;
 }
 
 @media (max-width: 640px) {
@@ -8851,10 +8917,18 @@ form.cashbond-create-form > button {
 :root[data-theme="dark"] .kanban-task-status-label,
 :root[data-theme="dark"] .calendar-section-heading > span,
 :root[data-theme="dark"] .calendar-upcoming-date,
-:root[data-theme="dark"] .attendance-schedule-group,
 :root[data-theme="dark"] .factory-complete-row td {
     background: #273449;
     color: #cbd5e1;
+}
+
+:root[data-theme="dark"] .attendance-schedule-group h2,
+:root[data-theme="dark"] .attendance-schedule-field > span {
+    color: var(--theme-heading);
+}
+
+:root[data-theme="dark"] .attendance-schedule-group + .attendance-schedule-group {
+    border-top-color: var(--theme-border);
 }
 
 :root[data-theme="dark"] .kanban-task-status-label.is-reopened {
@@ -9358,11 +9432,17 @@ form.order-item-cancellation button,
 
 @media (max-width: 640px) {
     .page-container .stock-loss-create-form {
-        grid-template-columns: minmax(0, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px 12px;
     }
 
     .page-container .stock-loss-form-field-wide {
-        grid-column: auto;
+        grid-column: 1 / -1;
+    }
+
+    .page-container .stock-loss-create-form > button {
+        grid-column: 1 / -1;
+        justify-self: stretch;
     }
 
     .page-container form.expense-filter-form {
@@ -9382,7 +9462,7 @@ form.order-item-cancellation button,
 
 .page-container .employee-form-card .cashbond-create-form {
     width: 100%;
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
     align-items: end;
     gap: 14px 18px;
     margin-top: 16px;
@@ -9426,6 +9506,10 @@ form.order-item-cancellation button,
         grid-template-columns: minmax(0, 1fr) !important;
     }
 
+    .page-container .cashbond-create-form > button {
+        grid-column: auto;
+    }
+
     form.cashbond-create-form {
         width: 100%;
         grid-template-columns: minmax(0, 1fr) !important;
@@ -9448,14 +9532,23 @@ form.order-item-cancellation button,
 
 .page-container .popular-categories-filter label {
     display: grid;
-    flex: 0 0 240px;
-    width: 240px;
+    flex: 0 0 auto;
+    width: auto;
     min-width: 0;
     gap: 6px;
     margin: 0;
     color: #64748b;
     font-size: 12px;
     font-weight: 600;
+}
+
+.page-container .popular-categories-filter .filter-menu-tabs {
+    flex: 0 1 auto;
+}
+
+.page-container .popular-categories-filter select {
+    flex: 0 0 120px;
+    width: 120px;
 }
 
 .page-container .popular-categories-filter select,
@@ -9716,6 +9809,37 @@ form.order-item-cancellation button,
         height: 19px;
     }
 
+    .page-container form.expense-filter-form {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        align-items: end;
+    }
+
+    .page-container .expense-filter-form > .expense-date-filter {
+        grid-column: auto;
+        min-width: 0;
+    }
+
+    .page-container .expense-filter-form > .expense-category-filter,
+    .page-container .expense-filter-form > .filter-menu-tabs,
+    .page-container .expense-filter-form > button {
+        grid-column: 1 / -1;
+        width: 100%;
+    }
+
+    .page-container form.subcontractor-products-filter > select {
+        box-sizing: border-box;
+        flex: 0 0 calc(50% - 5px);
+        width: calc(50% - 5px);
+        max-width: calc(50% - 5px);
+        padding-right: 38px;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%2394a3b8' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.8'/%3E%3C/svg%3E");
+        background-position: right 14px center;
+        background-repeat: no-repeat;
+        background-size: 16px;
+        appearance: none;
+    }
+
     .page-container .order-list-panel .order-status-tabs {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -9785,8 +9909,9 @@ form.order-item-cancellation button,
     }
 
     .page-container .attendance-table {
+        width: 100%;
         min-width: 0;
-        table-layout: fixed;
+        table-layout: auto;
     }
 
     .attendance-table td {

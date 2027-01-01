@@ -25,7 +25,7 @@
     @endif
 
     <section class="order-list-panel">
-        <form action="{{ route('subcontractor-products.index') }}" method="GET" class="search-form orders-filter-form">
+        <form action="{{ route('subcontractor-products.index') }}" method="GET" class="search-form orders-filter-form subcontractor-products-filter">
             <div class="orders-search-control">
                 <input type="search" name="search" value="{{ $search }}" placeholder="Cari order, produk, atau subcon" aria-label="Cari produk subcon">
                 <button type="submit" class="btn primary orders-search-button" aria-label="Cari produk subcon" title="Cari produk subcon">

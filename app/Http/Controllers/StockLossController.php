@@ -82,7 +82,13 @@ class StockLossController extends Controller
             $quantity = (int) $validated['quantity'];
             $available = (int) ($stock?->quantity ?? 0);
 
-            if ($stock === null || $available < $quantity) {
+            if ($stock === null || $available < 1) {
+                throw ValidationException::withMessages([
+                    'stock_stage' => 'Kondisi stok yang dipilih tidak tersedia untuk produk ini.',
+                ]);
+            }
+
+            if ($available < $quantity) {
                 throw ValidationException::withMessages([
                     'quantity' => "Saldo stok tersedia {$available} unit; jumlah kerugian yang diminta {$quantity} unit.",
                 ]);

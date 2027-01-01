@@ -8,7 +8,7 @@
     <x-layout.theme-init />
     @vite(['resources/css/app.css', 'resources/js/spa-navigation.js', 'resources/js/app.js'])
 </head>
-<body>
+<body data-business-unit="{{ $activeBusinessUnit }}">
     <div class="navigation-progress" role="status" aria-label="Memuat halaman" hidden>
         <span aria-hidden="true"></span>
     </div>

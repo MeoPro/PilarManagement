@@ -1,3 +1,62 @@
+const stockLossProductSelect = document.querySelector('[data-stock-loss-product]');
+const stockLossStageSelect = document.querySelector('[data-stock-loss-stage]');
+const stockLossStageValue = document.querySelector('[data-stock-loss-stage-value]');
+
+if (stockLossProductSelect instanceof HTMLSelectElement
+    && stockLossStageSelect instanceof HTMLSelectElement
+    && stockLossStageValue instanceof HTMLInputElement) {
+    const stockStageLabels = {
+        finished: 'Selesai finishing',
+        raw: 'Mentah / belum finishing',
+    };
+
+    const updateStockLossStageOptions = () => {
+        const selectedProduct = stockLossProductSelect.selectedOptions[0];
+        const availableStages = (selectedProduct?.dataset.stockStages ?? '')
+            .split(',')
+            .filter((stage) => Object.prototype.hasOwnProperty.call(stockStageLabels, stage));
+        const previouslySelectedStage = stockLossStageSelect.value
+            || stockLossStageSelect.dataset.initialStage
+            || '';
+
+        stockLossStageSelect.replaceChildren();
+
+        if (availableStages.length === 0) {
+            const placeholder = document.createElement('option');
+            placeholder.value = '';
+            placeholder.textContent = selectedProduct?.value
+                ? 'Stok produk tidak tersedia'
+                : 'Pilih produk terlebih dahulu';
+            stockLossStageSelect.append(placeholder);
+            stockLossStageSelect.disabled = true;
+            stockLossStageSelect.required = false;
+            stockLossStageValue.value = '';
+
+            return;
+        }
+
+        availableStages.forEach((stage) => {
+            const option = document.createElement('option');
+            option.value = stage;
+            option.textContent = stockStageLabels[stage];
+            stockLossStageSelect.append(option);
+        });
+
+        stockLossStageSelect.value = availableStages.includes(previouslySelectedStage)
+            ? previouslySelectedStage
+            : availableStages[0];
+        stockLossStageSelect.disabled = availableStages.length === 1;
+        stockLossStageSelect.required = availableStages.length > 1;
+        stockLossStageValue.value = stockLossStageSelect.value;
+    };
+
+    stockLossProductSelect.addEventListener('change', updateStockLossStageOptions);
+    stockLossStageSelect.addEventListener('change', () => {
+        stockLossStageValue.value = stockLossStageSelect.value;
+    });
+    updateStockLossStageOptions();
+}
+
 const updateDestinationStage = (form) => {
     const sourceStage = form.querySelector('[data-stock-source-stage]');
     const destinationStage = form.querySelector('[data-stock-destination-stage]');

@@ -45,6 +45,8 @@ const replaceDocumentContent = (parsedDocument, url, updateHistory = true) => {
         return;
     }
 
+    document.body.dataset.businessUnit = parsedDocument.body.dataset.businessUnit ?? '';
+
     const sidebarScrollTop = currentSidebar.scrollTop;
 
     document.dispatchEvent(new Event('pilar:before-navigate'));

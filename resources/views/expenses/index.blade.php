@@ -17,13 +17,13 @@
     @endif
 
     <form action="{{ route('expenses.index') }}" method="GET" class="search-form orders-filter-form expense-filter-form">
-        <label for="expense-filter-from">Tanggal mulai
+        <label class="expense-date-filter" for="expense-filter-from">Tanggal mulai
             <input id="expense-filter-from" type="date" name="from" value="{{ $fromDate }}">
         </label>
-        <label for="expense-filter-to">Sampai
+        <label class="expense-date-filter" for="expense-filter-to">Tanggal akhir
             <input id="expense-filter-to" type="date" name="to" value="{{ $toDate }}">
         </label>
-        <label for="expense-filter-category">Kategori
+        <label class="expense-category-filter" for="expense-filter-category">Kategori
             <select id="expense-filter-category" name="category">
                 <option value="">Semua kategori</option>
                 @foreach($categories as $category)
