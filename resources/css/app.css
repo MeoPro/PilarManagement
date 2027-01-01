@@ -9648,6 +9648,15 @@ form.order-item-cancellation button,
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
+    .page-container .kanban-board {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        overflow: visible;
+    }
+
+    .page-container .kanban-column {
+        min-width: 0;
+    }
+
     .page-container .employee-filter-tabs {
         flex-wrap: nowrap;
         overflow-x: auto;
