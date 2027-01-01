@@ -2378,6 +2378,29 @@ form.cashbond-create-form > .cashbond-form-field input {
     padding: 0 4px 10px;
 }
 
+.filter-menu-tabs {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    gap: 12px;
+    min-width: 0;
+    overflow-x: auto;
+    margin: 0;
+    padding: 0 4px 10px;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+}
+
+.filter-menu-tabs .employee-filter-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+.filter-menu-select,
+.filter-menu-field {
+    display: none !important;
+}
+
 .employee-filter-tab {
     position: relative;
     display: inline-flex;
@@ -9616,43 +9639,6 @@ form.order-item-cancellation button,
         width: auto;
         max-width: 100%;
         padding: 18px 12px 0;
-    }
-
-    .page-container form.catalog-stock-filter > label,
-    .page-container form.catalog-stock-filter > select,
-    .page-container form.catalog-stock-filter > button {
-        display: none;
-    }
-
-    .page-container .catalog-stock-menu {
-        display: grid;
-        flex: 1 1 100%;
-        gap: 6px;
-    }
-
-    .page-container .catalog-stock-menu a {
-        display: block;
-        border-radius: 10px;
-        padding: 11px 12px;
-        color: #64748b;
-        font-size: 14px;
-        font-weight: 600;
-        text-decoration: none;
-        transition: background-color 150ms ease, color 150ms ease;
-    }
-
-    .page-container .catalog-stock-menu a[aria-current="page"] {
-        background: #eef2ff;
-        color: #4f46e5;
-    }
-
-    :root[data-theme="dark"] .page-container .catalog-stock-menu a {
-        color: #aab4c4;
-    }
-
-    :root[data-theme="dark"] .page-container .catalog-stock-menu a[aria-current="page"] {
-        background: #292847;
-        color: #c7c3ff;
     }
 
     .page-container > *,
