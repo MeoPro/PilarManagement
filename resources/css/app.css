@@ -6323,6 +6323,18 @@ form.cashbond-create-form > .cashbond-form-field input {
     gap: 8px;
 }
 
+.kanban-page-heading > div:first-child {
+    flex: 0 1 50%;
+    max-width: 50%;
+}
+
+.kanban-page-heading > div:first-child p:last-child {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+}
+
 .kanban-admin-filter {
     display: flex;
     min-width: 0;
@@ -8444,6 +8456,15 @@ form.cashbond-create-form > button {
     cursor: pointer;
 }
 
+.page-container .product-stock-header-actions > .btn-primary,
+.page-container .product-stock-create-details > summary {
+    box-sizing: border-box;
+    height: 42px;
+    min-height: 42px;
+    padding-top: 0;
+    padding-bottom: 0;
+}
+
 .page-container .product-stock-create-details > summary::-webkit-details-marker {
     display: none;
 }
@@ -9661,6 +9682,10 @@ form.order-item-cancellation button,
         flex-wrap: wrap;
     }
 
+    .page-container .kanban-page-heading > div:first-child {
+        max-width: 50%;
+    }
+
     .page-container .kanban-page-heading .kanban-heading-actions {
         width: 100%;
         align-items: end;
@@ -9674,6 +9699,20 @@ form.order-item-cancellation button,
     .page-container .kanban-page-heading .kanban-admin-filter label {
         flex: 0 1 180px;
         min-width: 0;
+    }
+
+    .page-container .kanban-page-heading .kanban-admin-filter input,
+    .page-container .kanban-page-heading .kanban-admin-filter select {
+        box-sizing: border-box;
+        height: 42px;
+        min-height: 42px;
+    }
+
+    .page-container .kanban-page-heading .kanban-add-task-button {
+        box-sizing: border-box;
+        width: 42px;
+        height: 42px;
+        align-self: end;
     }
 
     .page-container .employee-filter-tabs {

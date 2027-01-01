@@ -7,7 +7,7 @@
         <div>
             <p class="page-eyebrow">Workspace</p>
             <h1>Kanban Board</h1>
-            <p>Papan tugas bersama admin. Kartu dan riwayat status tersimpan; foto dihapus setelah 30 hari.</p>
+            <p>Kelola tugas tim dan riwayat status. Foto dihapus setelah 30 hari.</p>
         </div>
         <div class="kanban-heading-actions">
             @if(auth()->user()->isOwner())
