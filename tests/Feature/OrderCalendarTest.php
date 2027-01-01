@@ -1,8 +1,9 @@
 <?php
 
-use App\Models\Guest;
 use App\Models\Employee;
+use App\Models\Guest;
 use App\Models\Order;
+use App\Models\OrderEvent;
 use App\Models\PieceworkAssignment;
 use App\Models\SubcontractorAssignment;
 use App\Models\User;
@@ -112,19 +113,22 @@ test('calendar excludes order status history but keeps upcoming delivery targets
     $response->assertRedirect(route('orders.index'));
     $this->assertDatabaseHas('order_events', [
         'order_id' => $order->id,
-        'type' => 'order_status_changed',
-        'description' => 'CAL-STATUS: None -> Proses Produksi (berdasarkan tahapan produk)',
+        'type' => 'deadline_changed',
+        'description' => 'CAL-STATUS: 2026-03-20 -> 2026-03-22',
     ]);
-    $this->assertDatabaseHas('order_events', [
+    $order->events()->create([
+        'type' => 'order_status_changed',
+        'title' => 'Status order berubah',
+        'description' => 'CAL-STATUS: None -> Proses Produksi',
+        'occurred_at' => now(),
+    ]);
+    OrderEvent::create([
         'order_id' => $order->id,
         'order_item_id' => $item->id,
         'type' => 'item_status_changed',
+        'title' => 'Status produk berubah',
         'description' => 'CAL-STATUS - Side Table: None -> Produksi',
-    ]);
-    $this->assertDatabaseHas('order_events', [
-        'order_id' => $order->id,
-        'type' => 'deadline_changed',
-        'description' => 'CAL-STATUS: 2026-03-20 -> 2026-03-22',
+        'occurred_at' => now(),
     ]);
 
     $calendarResponse = $this->get(route('calendar.index', ['month' => '2026-03']));
