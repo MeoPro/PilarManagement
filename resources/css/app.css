@@ -9687,17 +9687,21 @@ form.order-item-cancellation button,
     }
 
     .page-container .kanban-page-heading .kanban-heading-actions {
+        display: flex;
         width: 100%;
         align-items: end;
         justify-content: flex-end;
-    }
-
-    .page-container .kanban-page-heading .kanban-admin-filter {
         flex-wrap: nowrap;
     }
 
+    .page-container .kanban-page-heading .kanban-admin-filter {
+        display: grid;
+        flex: 0 1 auto;
+        grid-template-columns: repeat(2, minmax(150px, 180px));
+        align-items: end;
+    }
+
     .page-container .kanban-page-heading .kanban-admin-filter label {
-        flex: 0 1 180px;
         min-width: 0;
     }
 
@@ -9712,6 +9716,10 @@ form.order-item-cancellation button,
         box-sizing: border-box;
         width: 42px;
         height: 42px;
+        align-self: end;
+    }
+
+    .page-container .kanban-page-heading .kanban-create-control {
         align-self: end;
     }
 
